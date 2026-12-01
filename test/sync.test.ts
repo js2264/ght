@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { GraphCommit, Layout } from '../src/model'
+import { DEFAULT_LAYOUT, type GraphCommit, type Layout, type RefHead } from '../src/model'
 import type { HistoryStore } from '../src/engine/history'
 import { GitHubEngine, parseRepoKey, type Config } from '../src/engine/sync'
 
@@ -190,13 +190,19 @@ describe('what the engine reads beyond the activity', () => {
   it('follows the selection’s history: said at once, read once the selection settles', async () => {
     const github = fakeGitHub()
     const commits: GraphCommit[] = [{ sha: 'a'.repeat(40), parents: [], subject: 'first', author: 'Ann', date: '2026-12-01T09:00:00Z', refs: [{ kind: 'branch', name: 'main' }] }]
-    const reads: Array<{ key: string; pulls: number[] }> = []
+    const refs: RefHead[] = [
+      { kind: 'branch', name: 'main', sha: 'a'.repeat(40), author: 'Ann', date: '2026-12-01T09:00:00Z' },
+      { kind: 'branch', name: 'js/feature', sha: 'b'.repeat(40), author: 'Ann', date: '2026-12-01T08:00:00Z' },
+      { kind: 'branch', name: 'dependabot/npm/vite-6', sha: 'c'.repeat(40), author: 'dependabot[bot]', date: '2026-12-01T07:00:00Z' },
+      { kind: 'branch', name: 'docs-build', sha: 'd'.repeat(40), author: 'github-actions[bot]', date: '2026-12-01T06:00:00Z' },
+    ]
+    const reads: Array<{ key: string; pulls: number[]; fetch: boolean; chosen: string[] }> = []
     const history: HistoryStore = {
       available: async () => null,
       has: async (key) => reads.some((read) => read.key === key),
       read: async (key, options) => {
-        reads.push({ key, pulls: options.pulls })
-        return { commits, truncated: false }
+        reads.push({ key, pulls: options.pulls, fetch: options.fetch !== false, chosen: (options.choose?.(refs) ?? refs).map((ref) => ref.name) })
+        return { commits, truncated: false, refs }
       },
     }
     const engine = new GitHubEngine({ token: 't', config: config({ exclude: ['js2264/ght'] }), fetch: github.fetcher, history })
@@ -208,6 +214,21 @@ describe('what the engine reads beyond the activity', () => {
     await vi.advanceTimersByTimeAsync(500)
     expect(engine.snapshot().graph).toMatchObject({ key: 'js2264/chromokit', state: 'ready', commits })
     expect(reads).toHaveLength(1)
+    // The rule: Dependabot's branch by its name, the docs build by its bot.
+    expect(reads[0]!.chosen).toEqual(['main', 'js/feature'])
+    expect(engine.snapshot().graph?.branches.map((branch) => [branch.name, branch.hiddenBy])).toEqual([
+      ['main', null],
+      ['js/feature', null],
+      ['dependabot/npm/vite-6', 'pattern'],
+      ['docs-build', 'bot'],
+    ])
+    // Shown by hand: read again from the clone, without fetching.
+    const layout = engine.snapshot().layout
+    engine.configure({ layout: { ...layout, branches: { 'js2264/chromokit': { shown: ['docs-build'], hidden: ['js/feature'] } } } })
+    await vi.advanceTimersByTimeAsync(10)
+    expect(reads).toHaveLength(2)
+    expect(reads[1]).toMatchObject({ fetch: false, chosen: ['main', 'docs-build'] })
+    expect(engine.snapshot().graph?.branches.find((branch) => branch.name === 'docs-build')).toMatchObject({ hiddenBy: null, shownByHand: true, rule: 'bot' })
     engine.focus('meta:apps')
     expect(engine.snapshot().graph).toBeNull()
     engine.focus(null)
@@ -217,7 +238,7 @@ describe('what the engine reads beyond the activity', () => {
 
   it('says why there is no history where git cannot be run', async () => {
     const github = fakeGitHub()
-    const history: HistoryStore = { available: async () => 'git is not installed.', has: async () => false, read: async () => ({ commits: [], truncated: false }) }
+    const history: HistoryStore = { available: async () => 'git is not installed.', has: async () => false, read: async () => ({ commits: [], truncated: false, refs: [] }) }
     const engine = new GitHubEngine({ token: 't', config: config({ exclude: ['js2264/ght'] }), fetch: github.fetcher, history })
     engine.start()
     await settle(engine, () => engine.snapshot().repos.length === 1)
@@ -247,7 +268,7 @@ describe('the engine’s configuration, from the page', () => {
     await settle(engine, () => engine.snapshot().repos.length === 2)
     const sent = { order: ['js2264/chromokit', '../../etc'], hidden: ['js2264/ght'], metarepos: 'junk', idleMonths: 3 } as unknown as Layout
     engine.configure({ owners: ['js2264', 'koszullab', 'not an owner!'], exclude: ['js2264/ght', '../etc'], layout: sent })
-    expect(engine.snapshot().layout).toEqual({ order: ['js2264/chromokit'], hidden: ['js2264/ght'], metarepos: [], idleMonths: 3 })
+    expect(engine.snapshot().layout).toEqual({ ...DEFAULT_LAYOUT, order: ['js2264/chromokit'], hidden: ['js2264/ght'], metarepos: [], idleMonths: 3 })
     expect(engine.snapshot().status.owners).toEqual(['js2264', 'koszullab'])
     expect(engine.snapshot().status.exclude).toEqual(['js2264/ght'])
     expect(seen).toContain('layout')

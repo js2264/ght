@@ -24,6 +24,11 @@
  *         - name: HiCverse
  *           folded: false
  *           repos: [js2264/HiCExperiment, js2264/HiContacts]
+ *       # The history's branches left out by default, and by hand (SPECS §3.6).
+ *       maskedBranches: [gh-pages, dependabot/*, RELEASE_*]
+ *       maskBotBranches: true
+ *       branches:
+ *         js2264/HiContacts: { shown: [RELEASE_3_22], hidden: [] }
  *
  * Written once, with only your own login, the first time ght runs without one,
  * and again whenever the app changes it — a drag, a metarepo, a repository put
@@ -83,7 +88,15 @@ export function parseBoard(text: string): Layout {
 
 /** The board as the file writes it: the order of its keys is the order a person reads them in. */
 function boardRecord(layout: Layout): Record<string, unknown> {
-  return { idleMonths: layout.idleMonths, order: layout.order, hidden: layout.hidden, metarepos: layout.metarepos.map((meta) => ({ name: meta.name, folded: meta.folded, repos: meta.repos })) }
+  return {
+    idleMonths: layout.idleMonths,
+    order: layout.order,
+    hidden: layout.hidden,
+    metarepos: layout.metarepos.map((meta) => ({ name: meta.name, folded: meta.folded, repos: meta.repos })),
+    maskedBranches: layout.maskedBranches,
+    maskBotBranches: layout.maskBotBranches,
+    branches: layout.branches,
+  }
 }
 
 export function configText(config: Config, layout?: Layout): string {

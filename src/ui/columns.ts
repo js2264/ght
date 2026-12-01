@@ -17,7 +17,7 @@
  * the app listens once per column (src/app/App.ts).
  */
 
-import type { Graph, JobState, Metarepo, Person, Pull, RepoState, Snapshot } from '../model'
+import type { Graph, JobState, Layout, Metarepo, Person, Pull, RepoState, Snapshot } from '../model'
 import { now } from '../clock'
 import { STATE_RANK, STATE_WORDS, isMoving, worst } from '../engine/states'
 import { isOnBoard } from '../layout'
@@ -82,13 +82,15 @@ export function metaColumn(meta: Metarepo, members: RepoState[]): HTMLElement[] 
  * that failed — what the engine says, over the branches as their cards read
  * them.
  */
-export function treeColumn(state: RepoState | null, graph: Graph | null): HTMLElement[] {
+export function treeColumn(state: RepoState | null, graph: Graph | null, layout: Layout): HTMLElement[] {
   if (state === null) return [nothingSelected('history')]
   const mine = graph !== null && graph.key === state.repo.key ? graph : null
-  if (mine !== null && mine.commits.length > 0) return [graphView(state, mine)]
+  // Drawn as soon as there is anything: a history with every branch hidden
+  // still has its bar, to show one again.
+  if (mine !== null && (mine.commits.length > 0 || mine.branches.length > 1)) return [graphView(state, mine, layout)]
   const note =
     mine === null || mine.state === 'fetching' || mine.state === 'cloning'
-      ? cloningView(state, mine ?? { key: state.repo.key, state: 'fetching', message: 'Reading the history…', commits: [], truncated: false, progress: null, fetchedAt: null })
+      ? cloningView(state, mine ?? { key: state.repo.key, state: 'fetching', message: 'Reading the history…', commits: [], branches: [], truncated: false, progress: null, fetchedAt: null })
       : el('p', { class: 'graph-problem', attrs: { 'data-morph': 'graph-problem' } }, icon('triangle-exclamation-point', { size: 12 }), mine.state === 'ready' ? 'This repository has no commit yet.' : mine.message)
   return [note, ...branchList(state)]
 }

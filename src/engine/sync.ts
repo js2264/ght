@@ -20,7 +20,7 @@
  * right; the view rebuilds one card.
  */
 
-import type { Budget, Change, ConfigPatch, EngineStatus, Graph, Layout, PackageInfo, Person, Pull, Queues, Repo, RepoState, Snapshot } from '../model'
+import type { Budget, Change, ConfigPatch, EngineStatus, Graph, GraphBranch, Layout, PackageInfo, Person, Pull, Queues, Repo, RepoState, Snapshot } from '../model'
 import { REPO_KEY, activityOf, emptyState, repoKey } from '../model'
 import { normalizeLayout } from '../layout'
 import { applyChange, emptySnapshot, type EngineClient } from './client'
@@ -28,6 +28,7 @@ import { GitHub, GitHubError, type Resource } from './github'
 import type { HistoryStore } from './history'
 import { INFO_QUERY, PULLS_QUERY, REFS_QUERY, graphBranches, graphInfo, graphPulls, restJobs, restPerson, restRepo, restRuns, restWorkflows, searchPull } from './map'
 import { Registries } from './registries'
+import { drawsRef, judgeBranches, maskSignature } from '../branches'
 import { budgetFactor, nextDue, tierOf, type Part } from './schedule'
 import { isMoving } from './states'
 
@@ -157,7 +158,14 @@ export class GitHubEngine implements EngineClient {
       config.exclude = exclude
       rediscover = true
     }
-    if (patch.layout !== undefined) this.publish({ type: 'layout', layout: normalizeLayout(patch.layout) })
+    if (patch.layout !== undefined) {
+      const before = this.state.layout
+      this.publish({ type: 'layout', layout: normalizeLayout(patch.layout) })
+      // Branches shown or hidden: the selected history is read again from
+      // the clone, without fetching (SPECS §3.6).
+      const key = this.focused
+      if (key !== null && this.state.graph?.key === key && maskSignature(before, key) !== maskSignature(this.state.layout, key)) void this.readGraph(key, false)
+    }
     if (rediscover) {
       this.discoveredAt = 0
       this.setStatus({ owners: config.owners.length > 0 ? config.owners : this.state.status.owners, include: config.include, exclude: config.exclude })
@@ -637,7 +645,7 @@ export class GitHubEngine implements EngineClient {
       return
     }
     if (selected && this.state.graph?.key !== key) {
-      this.publish({ type: 'graph', graph: { key, state: 'fetching', message: 'Reading the history…', commits: [], truncated: false, progress: null, fetchedAt: null } })
+      this.publish({ type: 'graph', graph: { key, state: 'fetching', message: 'Reading the history…', commits: [], branches: [], truncated: false, progress: null, fetchedAt: null } })
     }
     if (this.graphTimer !== null) clearTimeout(this.graphTimer)
     this.graphTimer = setTimeout(
@@ -653,7 +661,8 @@ export class GitHubEngine implements EngineClient {
     if (this.focused === graph.key) this.publish({ type: 'graph', graph })
   }
 
-  private async readGraph(key: string): Promise<void> {
+  /** Clone or fetch the selected repository's history (or, with `fetch` false, only read it again), and send it. */
+  private async readGraph(key: string, fetch = true): Promise<void> {
     if (this.focused !== key) return
     if (this.graphReading.has(key)) {
       this.graphOwed.add(key)
@@ -661,7 +670,7 @@ export class GitHubEngine implements EngineClient {
     }
     this.graphReading.add(key)
     const previous = this.state.graph?.key === key ? this.state.graph : null
-    const base: Graph = { key, state: 'fetching', message: '', commits: previous?.commits ?? [], truncated: previous?.truncated ?? false, progress: null, fetchedAt: previous?.fetchedAt ?? null }
+    const base: Graph = { key, state: 'fetching', message: '', commits: previous?.commits ?? [], branches: previous?.branches ?? [], truncated: previous?.truncated ?? false, progress: null, fetchedAt: previous?.fetchedAt ?? null }
     try {
       const history = this.options.history
       const reason = history === undefined ? 'This engine keeps no history.' : await history.available()
@@ -673,11 +682,20 @@ export class GitHubEngine implements EngineClient {
       if (state === undefined) return
       const cloned = await history.has(key)
       const reading: Graph = cloned ? { ...base, state: 'fetching', message: 'Bringing the history up to date…' } : { ...base, state: 'cloning', message: `Cloning the history of ${key} — its commits only, once.` }
-      this.publishGraph(reading)
+      // Reading again what the clone holds takes milliseconds: not worth saying.
+      if (fetch || !cloned) this.publishGraph(reading)
       let shown = -1
+      let branches: GraphBranch[] = []
       const answer = await history.read(key, {
         pulls: state.pulls.map((pull) => pull.number),
         limit: GRAPH_COMMITS,
+        fetch,
+        // The branches judged against the layout as it is when they are read:
+        // hidden ones, and their pull requests, bring no commit of their own.
+        choose: (refs) => {
+          branches = judgeBranches(refs, key, state.repo.defaultBranch, this.state.layout)
+          return refs.filter((ref) => drawsRef(ref, branches, state.pulls))
+        },
         progress: (fraction) => {
           // git says how far every few milliseconds; the page hears it every tenth.
           const step = fraction === null ? -1 : Math.floor(fraction * 10)
@@ -686,7 +704,7 @@ export class GitHubEngine implements EngineClient {
           this.publishGraph({ ...reading, progress: fraction })
         },
       })
-      this.publishGraph({ key, state: 'ready', message: '', commits: answer.commits, truncated: answer.truncated, progress: null, fetchedAt: new Date().toISOString() })
+      this.publishGraph({ key, state: 'ready', message: '', commits: answer.commits, branches, truncated: answer.truncated, progress: null, fetchedAt: fetch || !cloned ? new Date().toISOString() : (previous?.fetchedAt ?? null) })
     } catch (error) {
       this.options.log?.(`${key} history: ${error instanceof Error ? error.message : String(error)}`)
       this.publishGraph({ ...base, state: 'failed', message: error instanceof Error ? error.message : String(error) })

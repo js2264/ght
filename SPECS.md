@@ -58,7 +58,9 @@ two metarepos, one open and one folded, and what the reader arranges is kept in 
 owners and repositories are fixed. Its repositories' facts, packages and histories are made up too
 (`src/demo/facts.ts`, `src/demo/graph.ts`): versions, downloads and builds are sample numbers, and
 a history agrees with its card — the default branch's newest commits, each branch forked as far
-back as it is behind, each open pull request at its branch's head.
+back as it is behind, each open pull request at its branch's head — with a published site's
+`gh-pages` here and Bioconductor's `RELEASE_*` branches there, hidden by the same rule as on the
+desktop.
 
 `?still` stops the simulation and `?now=<ISO>` fixes the clock, so a picture comes out the same
 twice (`scripts/ui-gallery.mjs`).
@@ -144,11 +146,16 @@ board:
     - name: HiCverse
       folded: false
       repos: [js2264/HiCExperiment, js2264/HiContacts]
+  maskedBranches: [gh-pages, pages, pages-archive, RELEASE_*, dependabot/*, renovate/*]   # §3.6
+  maskBotBranches: true
+  branches:
+    js2264/HiContacts: { shown: [RELEASE_3_22], hidden: [] }
 ```
 
 Written the first time ght runs, with the signed-in login alone, and again whenever the app changes
-it — a drag, a metarepo, a repository put on or off the board, **Settings** (`,`): the owners, the
-repositories included and left out, the months. The app changes its own keys **in place**: a
+it — a drag, a metarepo, a repository put on or off the board, a branch of a history shown or
+hidden, **Settings** (`,`): the owners, the repositories included and left out, the months, the
+branches hidden by default. The app changes its own keys **in place**: a
 comment written in the file and a key ght does not know stay where they were. A burst of changes —
 a drag of five cards — is one write, through a temporary file, so a crash never leaves half a file.
 Whatever comes from a page is checked as the file is: an owner is a GitHub login, a repository is
@@ -196,16 +203,28 @@ ght's cache directory (`~/Library/Caches/ght/history` on a Mac, `$XDG_CACHE_HOME
   branches or its open pull requests move while it is selected, and on a refresh. Each repository
   is read on its own; git runs twice at once at most.
 - **What.** Its branches, its tags and the heads of its open pull requests (`refs/pull/<n>/head`),
-  those of closed ones let go; the newest 300 commits over all of them, read with `git rev-list
-  --all --date-order` (which, unlike `git log`, reads no tree), and the refs with `git
-  for-each-ref`.
+  those of closed ones let go. The refs are read first, with `git for-each-ref`, each with the
+  author of its newest commit; then the newest 300 commits of the **drawn** ones (below), with `git
+  rev-list --date-order`, given the refs on its standard input (a fork can have thousands; unlike
+  `git log`, `rev-list` reads no tree). A tag draws nothing of its own: it marks the commits the
+  drawn branches bring.
+- **Which branches are drawn** (`src/branches.ts`). The default branch, always. Then, a branch
+  shown or hidden by hand in this repository stays so (`board.branches` in the configuration).
+  Otherwise the rule: a branch whose name matches one of the board's patterns (`maskedBranches`:
+  `gh-pages`, `pages`, `pages-archive`, `RELEASE_*`, `dependabot/*`, `renovate/*`,
+  `pre-commit-ci*`, `release-please--*`, `changeset-release/*`, `create-pull-request/*`,
+  `gh-readonly-queue/*`, `snyk-*` until changed in Settings; `*` is any run of characters, case is
+  ignored) is hidden, and so is one whose newest commit a bot made (`maskBotBranches`). An open
+  pull request goes with its head branch; one from a fork is always drawn. A change to what is
+  drawn reads the history again from the clone, without fetching.
 - **How git runs.** Found like `gh` (§3.1) — on a Mac never through the stand-in `/usr/bin/git`
   that asks to install the developer tools — and 2.33 or newer. With nothing of the user's
   configuration (no global or system file: a `url.insteadOf` there could turn the URL into SSH),
   no prompt, no credential helper, no lazy fetch. The token goes to github.com only, as an HTTP
   header set in git's environment: never on a command line, never written into the clone.
 - **What the page sees.** The history as plain data (`Graph`, `src/model.ts`): `cloning` with how
-  far, `fetching` with the commits already read, `ready`, or `failed` and `unavailable` with why.
+  far, `fetching` with the commits already read, `ready`, or `failed` and `unavailable` with why;
+  the commits drawn, and every branch, drawn or not, and why.
 
 ## 4. Repositories
 
@@ -343,8 +362,11 @@ preferences.
 - **2 — Health**: every repository on the board on one line — its default branch's state, its open
   pull requests by people and by bots, its running workflows, its age — worst first, by name or most
   recent first, over a count of failing, running and passing, and of what is off the board.
-- **3 — Tree**: the selected repository's history as a graph (§3.6): a row per commit, newest
-  first — what points at it as chips (the default branch first, then the other branches, pull
+- **3 — Tree**: the selected repository's history as a graph (§3.6). Over it, every branch as a
+  toggle — lit when drawn, plain, dashed and marked with a struck eye when hidden, its tooltip
+  saying why — and **one click draws or hides it**; more than six hidden fold into a count that
+  opens; *show all* draws every one, *defaults* forgets what was chosen by hand here. Then a row
+  per commit, newest first — what points at it as chips (the default branch first, then the other branches, pull
   requests and tags, two at most and a count of the rest), its checks' ring where the engine read
   them, its subject, who and when — and the lanes beside them, a lane's colour one of the plot
   series. Every chip and subject links to GitHub. While a first clone runs, its progress over the

@@ -15,8 +15,9 @@
 
 import type { EngineClient } from '../engine/client'
 import type { Change, ConfigPatch, EngineStatus, Graph, JobState, Layout, Pull, RepoState, Run, Snapshot } from '../model'
-import { activityOf } from '../model'
+import { DEFAULT_LAYOUT, activityOf } from '../model'
 import { normalizeLayout } from '../layout'
+import { drawnHistory, drawsRef, judgeBranches, maskSignature } from '../branches'
 import { now } from '../clock'
 import { demoQueues, demoRepos, DEPENDABOT, OWNER, rng, sha } from './data'
 import { demoGraph } from './graph'
@@ -29,6 +30,7 @@ const LAYOUT_KEY = 'ght:demo:layout'
  * one folded into its summary card, so the preview shows both shapes.
  */
 export const DEMO_LAYOUT: Layout = {
+  ...DEFAULT_LAYOUT,
   order: ['meta:chromosomix', 'koszullab/metaTOR', 'meta:HiCverse'],
   hidden: [],
   metarepos: [
@@ -107,7 +109,13 @@ export class DemoEngine implements EngineClient {
           /* kept for this visit */
         }
       }
+      const before = this.state.layout
       this.publish({ type: 'layout', layout })
+      // Branches shown or hidden: the selected history is drawn again.
+      if (this.focused !== null && this.state.graph?.key === this.focused && maskSignature(before, this.focused) !== maskSignature(layout, this.focused)) {
+        this.cloned.add(this.focused)
+        this.followGraph()
+      }
     }
     if (patch.owners !== undefined) this.publish({ type: 'status', status: { ...this.state.status, owners: patch.owners } })
   }
@@ -157,8 +165,11 @@ export class DemoEngine implements EngineClient {
       if (this.state.graph !== null) this.publish({ type: 'graph', graph: null })
       return
     }
-    const { commits, truncated } = demoGraph(state)
-    const ready: Graph = { key, state: 'ready', message: '', commits, truncated, progress: null, fetchedAt: new Date(now()).toISOString() }
+    // The same rule as the desktop app's (src/branches.ts), on a history made up whole.
+    const { commits, truncated, refs } = demoGraph(state)
+    const branches = judgeBranches(refs, key, state.repo.defaultBranch, this.state.layout)
+    const drawn = refs.filter((ref) => drawsRef(ref, branches, state.pulls))
+    const ready: Graph = { key, state: 'ready', message: '', commits: drawnHistory(commits, drawn), branches, truncated, progress: null, fetchedAt: new Date(now()).toISOString() }
     if (this.options.still === true || this.cloned.has(key)) {
       this.publish({ type: 'graph', graph: ready })
       return

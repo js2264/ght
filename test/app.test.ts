@@ -268,6 +268,37 @@ describe('the window', () => {
     expect(document.querySelector<HTMLAnchorElement>('.panel-right-3 .graph-subject')?.href).toMatch(/\/commit\/[0-9a-f]{40}$/)
   })
 
+  it('hides the branches nobody reads by default, and draws or hides one with a click', async () => {
+    const { engine } = mount()
+    press('3', 'Digit3')
+    card('js2264/chromosomix')?.click()
+    await frame()
+    const chip = (name: string) => document.querySelector<HTMLButtonElement>(`.panel-right-3 .graph-branch[data-branch="${name}"]`)
+    const subjects = () => [...document.querySelectorAll('.panel-right-3 .graph-subject')].map((node) => node.textContent ?? '')
+    expect(chip('main')?.getAttribute('aria-pressed')).toBe('true')
+    expect(chip('main')?.disabled).toBe(true)
+    expect(chip('js/deck-structure')?.getAttribute('aria-pressed')).toBe('true')
+    expect(chip('gh-pages')?.getAttribute('aria-pressed')).toBe('false')
+    expect(chip('gh-pages')?.title).toMatch(/hidden by default, as it matches gh-pages/)
+    expect(chip('dependabot/npm_and_yarn/vite-6.4.4')?.getAttribute('aria-pressed')).toBe('false')
+    expect(subjects().some((subject) => /to gh-pages/.test(subject))).toBe(false)
+    // One click draws it; its commits come into the graph.
+    chip('gh-pages')?.click()
+    await frame()
+    expect(chip('gh-pages')?.getAttribute('aria-pressed')).toBe('true')
+    expect(subjects().some((subject) => /to gh-pages/.test(subject))).toBe(true)
+    expect(engine.snapshot().layout.branches['js2264/chromosomix']).toEqual({ shown: ['gh-pages'], hidden: [] })
+    // Another hides a branch the rule draws; "defaults" forgets both.
+    chip('js/refine-on-zoom')?.click()
+    await frame()
+    expect(chip('js/refine-on-zoom')?.getAttribute('aria-pressed')).toBe('false')
+    document.querySelector<HTMLButtonElement>('.panel-right-3 [data-branches="reset"]')?.click()
+    await frame()
+    expect(engine.snapshot().layout.branches).toEqual({})
+    expect(chip('gh-pages')?.getAttribute('aria-pressed')).toBe('false')
+    expect(chip('js/refine-on-zoom')?.getAttribute('aria-pressed')).toBe('true')
+  })
+
   it('says in Repository what GitHub and the registries say, and which registry is behind', async () => {
     mount()
     card('koszullab/metaTOR')?.click()

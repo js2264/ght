@@ -16,8 +16,9 @@ link from every name on screen to where it is on GitHub.
   **Health** on the left, **Tree** and **Repository** on the right (`1` `2` `3` `4`) — a drawer of
   every repository by owner (`\`), a status bar, and chromokit's look.
 - **The whole story of a repository.** Tree draws its history — every branch, tag and open pull
-  request — from a clone of its commits alone that ght keeps in its cache; Repository says what
-  GitHub, PyPI, Bioconductor and bioconda say of it and of its packages.
+  request — from a clone of its commits alone that ght keeps in its cache, `gh-pages`, release and
+  bots' branches hidden until a click shows them; Repository says what GitHub, PyPI, Bioconductor
+  and bioconda say of it and of its packages.
 
 The demo, on recorded data, is at <https://js2264.github.io/ght/>.
 

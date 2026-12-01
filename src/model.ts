@@ -241,6 +241,37 @@ export interface GraphRef {
   name: string
 }
 
+/** A ref of a history clone and the commit it points at, as the engine reads them before choosing what to draw. */
+export interface RefHead extends GraphRef {
+  sha: string
+  /** The author of the commit it points at, as git has it. */
+  author: string
+  date: string
+}
+
+/**
+ * A branch of the selected repository's history, and whether the graph draws
+ * it (SPECS §3.6): every branch is listed, drawn or not, so that one click
+ * shows or hides it.
+ */
+export interface GraphBranch {
+  name: string
+  sha: string
+  author: string
+  date: string
+  /** The repository's default branch: always drawn. */
+  isDefault: boolean
+  /**
+   * Why it is not drawn — a pattern of the board's, a bot's newest commit, or
+   * a hand — or `null` when it is.
+   */
+  hiddenBy: 'pattern' | 'bot' | 'hand' | null
+  /** The rule that would hide it — a pattern, or `bot` — whether or not it is hidden. */
+  rule: string | null
+  /** Drawn by hand over that rule. */
+  shownByHand: boolean
+}
+
 /** One commit of a repository's history, as `git log` reads it from ght's own clone (SPECS §3.6). */
 export interface GraphCommit {
   sha: string
@@ -268,8 +299,10 @@ export interface Graph {
   state: 'cloning' | 'fetching' | 'ready' | 'failed' | 'unavailable'
   /** A sentence on the state, for the column to say. */
   message: string
-  /** Newest first, every commit after its children. */
+  /** Newest first, every commit after its children: those of the branches drawn. */
   commits: GraphCommit[]
+  /** Every branch, drawn or not, and why. */
+  branches: GraphBranch[]
   /** More history exists than was read. */
   truncated: boolean
   /** While cloning, how far: 0 to 1, or `null` when git does not say. */
@@ -378,7 +411,42 @@ export interface Layout {
   metarepos: Metarepo[]
   /** A repository not placed by hand is on the board if it moved in this many months; 0 is always. */
   idleMonths: number
+  /**
+   * Branches the history leaves out unless shown by hand (SPECS §3.6): name
+   * patterns, `*` standing for any run of characters, case ignored.
+   */
+  maskedBranches: string[]
+  /** Leave out, too, a branch whose newest commit a bot made. */
+  maskBotBranches: boolean
+  /** Branches shown or hidden by hand, per repository, over the two rules above. */
+  branches: Record<string, BranchChoice>
 }
+
+/** One repository's branches shown or hidden by hand. */
+export interface BranchChoice {
+  shown: string[]
+  hidden: string[]
+}
+
+/**
+ * The branches no reader of a history needs by default: published sites,
+ * Bioconductor's release branches, and the branches bots and release tools
+ * open and delete on their own.
+ */
+export const DEFAULT_MASKED_BRANCHES = [
+  'gh-pages',
+  'pages',
+  'pages-archive',
+  'RELEASE_*',
+  'dependabot/*',
+  'renovate/*',
+  'pre-commit-ci*',
+  'release-please--*',
+  'changeset-release/*',
+  'create-pull-request/*',
+  'gh-readonly-queue/*',
+  'snyk-*',
+]
 
 /** What the page may change about the configuration (SPECS §3.4). */
 export interface ConfigPatch {
@@ -407,7 +475,7 @@ export type Change =
   | { type: 'layout'; layout: Layout }
   | { type: 'graph'; graph: Graph | null }
 
-export const DEFAULT_LAYOUT: Layout = { order: [], hidden: [], metarepos: [], idleMonths: 6 }
+export const DEFAULT_LAYOUT: Layout = { order: [], hidden: [], metarepos: [], idleMonths: 6, maskedBranches: DEFAULT_MASKED_BRANCHES, maskBotBranches: true, branches: {} }
 
 /** The person to draw when a source gives nobody. */
 export const NOBODY: Person = { login: null, name: 'unknown', avatar: null, url: null, bot: false }

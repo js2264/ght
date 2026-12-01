@@ -20,8 +20,8 @@ import { spawn } from 'node:child_process'
 import { access, mkdir, rename, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { GraphCommit } from '../src/model'
-import { LOG_FORMAT, REF_FORMAT, parseLog, parseRefList, type HistoryRead, type HistoryStore } from '../src/engine/history'
+import type { GraphCommit, RefHead } from '../src/model'
+import { LOG_FORMAT, REF_FORMAT, parseLog, parseRefHeads, refName, refsBySha, type HistoryRead, type HistoryStore } from '../src/engine/history'
 import { executable, findTool } from './token'
 
 const SECOND = 1000
@@ -98,7 +98,7 @@ export class GitHistory implements HistoryStore {
     }
   }
 
-  read(key: string, options: HistoryRead): Promise<{ commits: GraphCommit[]; truncated: boolean }> {
+  read(key: string, options: HistoryRead): Promise<{ commits: GraphCommit[]; truncated: boolean; refs: RefHead[] }> {
     const before = this.chains.get(key) ?? Promise.resolve()
     const next = before.catch(() => undefined).then(() => this.limited(() => this.readNow(key, options)))
     this.chains.set(key, next)
@@ -119,21 +119,29 @@ export class GitHistory implements HistoryStore {
     return this.options.remote?.(key) ?? `https://github.com/${key}.git`
   }
 
-  private async readNow(key: string, options: HistoryRead): Promise<{ commits: GraphCommit[]; truncated: boolean }> {
+  private async readNow(key: string, options: HistoryRead): Promise<{ commits: GraphCommit[]; truncated: boolean; refs: RefHead[] }> {
     const git = await this.findGit()
     if ('reason' in git) throw new Error(git.reason)
     const dir = this.where(key)
-    if (await this.has(key)) await this.fetch(git.path, dir, options.pulls)
-    else await this.clone(git.path, key, dir, options)
+    const cloned = await this.has(key)
+    if (!cloned) await this.clone(git.path, key, dir, options)
+    else if (options.fetch !== false) await this.fetch(git.path, dir, options.pulls)
     const limit = Math.max(1, Math.floor(options.limit))
-    const refs = await this.run(git.path, ['--git-dir', dir, 'for-each-ref', `--format=${REF_FORMAT}`, 'refs/heads/', 'refs/tags/', 'refs/pull/'], { timeout: 30 * SECOND })
-    if (refs.code !== 0) throw new Error(`The refs could not be read: ${lastLine(refs.stderr)}`)
-    // A repository with no commit yet has no ref, and nothing to draw.
-    if (refs.stdout.trim() === '') return { commits: [], truncated: false }
-    const answer = await this.run(git.path, ['--git-dir', dir, 'rev-list', '--all', '--date-order', '--no-commit-header', `--max-count=${limit + 1}`, `--format=${LOG_FORMAT}`], { timeout: 30 * SECOND })
+    const listed = await this.run(git.path, ['--git-dir', dir, 'for-each-ref', `--format=${REF_FORMAT}`, 'refs/heads/', 'refs/tags/', 'refs/pull/'], { timeout: 30 * SECOND })
+    if (listed.code !== 0) throw new Error(`The refs could not be read: ${lastLine(listed.stderr)}`)
+    const refs = parseRefHeads(listed.stdout)
+    // The refs drawn, given to rev-list on its standard input: a fork can
+    // have thousands, more than a command line holds. Tags draw nothing of
+    // their own; they mark what the branches bring.
+    const drawn = options.choose?.(refs) ?? refs
+    const roots = drawn.filter((ref) => ref.kind !== 'tag' || options.choose === undefined)
+    // A repository with no commit yet, or nothing chosen, has nothing to draw.
+    if (roots.length === 0) return { commits: [], truncated: false, refs }
+    const answer = await this.run(git.path, ['--git-dir', dir, 'rev-list', '--stdin', '--date-order', '--no-commit-header', `--max-count=${limit + 1}`, `--format=${LOG_FORMAT}`], { timeout: 30 * SECOND, stdin: `${roots.map(refName).join('\n')}\n` })
     if (answer.code !== 0) throw new Error(`The history could not be read: ${lastLine(answer.stderr)}`)
-    const commits = parseLog(answer.stdout, parseRefList(refs.stdout))
-    return { commits: commits.slice(0, limit), truncated: commits.length > limit }
+    const chips = refsBySha([...drawn.filter((ref) => ref.kind !== 'tag'), ...refs.filter((ref) => ref.kind === 'tag')])
+    const commits = parseLog(answer.stdout, chips)
+    return { commits: commits.slice(0, limit), truncated: commits.length > limit, refs }
   }
 
   private async clone(git: string, key: string, dir: string, options: HistoryRead): Promise<void> {

@@ -2763,6 +2763,98 @@ a.card-chip:hover {
   margin: 0 -0.8rem;
 }
 
+/* The branches, one toggle each: lit when drawn, plain and dashed with an
+   eye struck through when hidden — the mark and the border say it as well as
+   the colour. */
+.graph-branches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.graph-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  max-width: 12rem;
+  padding: 0.05rem 0.45rem;
+  border: 1px solid var(--cx-border-strong);
+  border-radius: 999px;
+  background: none;
+  color: var(--cx-text-dim);
+  font: 600 var(--cx-step--2) / 1.6 var(--cx-mono);
+  cursor: pointer;
+  transition: background 120ms, border-color 120ms, color 120ms;
+}
+
+.graph-branch .icon {
+  flex: 0 0 auto;
+}
+
+.graph-branch-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.graph-branch[aria-pressed='true'] {
+  border-color: color-mix(in srgb, var(--cx-accent) 55%, transparent);
+  background: var(--cx-accent-soft);
+  color: var(--cx-accent);
+}
+
+.graph-branch.is-hidden {
+  border-style: dashed;
+}
+
+.graph-branch:hover:not(:disabled) {
+  border-color: var(--cx-accent);
+  color: var(--cx-accent);
+}
+
+.graph-branch:focus-visible {
+  outline: 2px solid var(--cx-accent);
+  outline-offset: 2px;
+}
+
+.graph-branch.is-default:disabled {
+  cursor: default;
+}
+
+.graph-hidden > summary {
+  list-style: none;
+}
+
+.graph-hidden > summary::-webkit-details-marker {
+  display: none;
+}
+
+.graph-hidden[open] {
+  flex-basis: 100%;
+}
+
+.graph-hidden-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-top: 0.3rem;
+}
+
+.graph-branch-actions {
+  display: inline-flex;
+  gap: 0.1rem;
+}
+
+.settings-check {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-top: -0.4rem;
+  color: var(--cx-text-dim);
+  font-size: var(--cx-step--1);
+}
+
 .graph-lanes {
   position: absolute;
   top: 0;

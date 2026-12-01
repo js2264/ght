@@ -50,6 +50,11 @@ protects is the configuration file and the address bar's `#view/owner/name`.
   `DESCRIPTION`, and asked about on a slow clock of their own, never with the GitHub token.
 - **Triage** lists failing Bioconductor builds, and releases on GitHub that PyPI or bioconda does
   not serve yet.
+- **Branches hidden in the history** (SPECS §3.6): `gh-pages` and other published sites,
+  Bioconductor's `RELEASE_*`, Dependabot's and the other bots' and release tools' branches, and any
+  branch whose newest commit a bot made are left out of Tree by default; one click on a branch's
+  chip draws or hides it, kept per repository in `config.yml`; the patterns are edited in
+  Settings. Hidden branches cost nothing: only the drawn ones' commits are read.
 - **The demo** on recorded data, moving, for the site and the previews (SPECS §2.2).
 - **The desktop app** (SPECS §9.1): Electron 43.7.9, the engine in the main process, a sandboxed
   window on its own `app://` scheme; macOS `.dmg` and `.zip` for Apple silicon and Intel.

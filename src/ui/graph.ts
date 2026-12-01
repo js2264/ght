@@ -12,7 +12,8 @@
  * everywhere (`.cx-ring`), never a colour.
  */
 
-import type { Graph, GraphCommit, GraphRef, JobState, RepoState } from '../model'
+import type { Graph, GraphBranch, GraphCommit, GraphRef, JobState, Layout, RepoState } from '../model'
+import { judgeBranch } from '../branches'
 import { layoutGraph, SERIES } from '../graph'
 import { el, link } from './dom'
 import { icon } from './icons'
@@ -105,8 +106,63 @@ function lanes(commits: GraphCommit[]): { node: SVGSVGElement; width: number } {
   return { node, width }
 }
 
-/** The graph of a repository's history, with a line that says what it holds. */
-export function graphView(state: RepoState, graph: Graph): HTMLElement {
+/** At most this many hidden branches stand in the bar; more fold into a count that opens. */
+const HIDDEN_INLINE = 6
+
+/** Why a branch is drawn or not, and what a click does, in a sentence. */
+function branchTitle(branch: GraphBranch): string {
+  if (branch.isDefault) return `${branch.name}, the default branch: always drawn.`
+  const why = branch.rule === null ? '' : branch.rule === 'bot' ? `its newest commit is ${branch.author}'s` : `it matches ${branch.rule}`
+  if (branch.hiddenBy === 'pattern' || branch.hiddenBy === 'bot') return `${branch.name}: hidden by default, as ${why}. Click to draw it.`
+  if (branch.hiddenBy === 'hand') return `${branch.name}: hidden by hand. Click to draw it.`
+  if (branch.shownByHand) return `${branch.name}: drawn by hand, although ${why}. Click to hide it again.`
+  return `${branch.name}: drawn. Click to hide it.`
+}
+
+/**
+ * Every branch of the history as a toggle (SPECS §3.6): lit when drawn,
+ * plain and marked when hidden, one click either way. Judged against the
+ * layout as it is now, so a click shows at once; the commits follow when the
+ * engine has read them again.
+ */
+function branchBar(state: RepoState, graph: Graph, layout: Layout): HTMLElement | null {
+  if (graph.branches.length <= 1) return null
+  const key = state.repo.key
+  const judged = graph.branches.map((branch): GraphBranch => ({ ...branch, ...judgeBranch(branch.name, branch.author, key, state.repo.defaultBranch, layout) }))
+  const chip = (branch: GraphBranch): HTMLElement =>
+    el(
+      'button',
+      {
+        class: `graph-branch${branch.isDefault ? ' is-default' : ''}${branch.hiddenBy === null ? '' : ' is-hidden'}`,
+        type: 'button',
+        title: branchTitle(branch),
+        attrs: { 'aria-pressed': String(branch.hiddenBy === null), 'data-branch': branch.name, 'data-morph': `branch:${branch.name}`, ...(branch.isDefault ? { disabled: '' } : {}) },
+      },
+      icon(branch.hiddenBy === null ? 'git-branch' : 'eye-off', { size: 11 }),
+      el('span', { class: 'graph-branch-name', text: branch.name }),
+    )
+  const drawn = judged.filter((branch) => branch.hiddenBy === null)
+  const hidden = judged.filter((branch) => branch.hiddenBy !== null)
+  const byHand = layout.branches[key] !== undefined
+  return el(
+    'div',
+    { class: 'graph-branches', attrs: { 'data-morph': 'branches', role: 'group', 'aria-label': 'Branches drawn' } },
+    ...drawn.map(chip),
+    ...(hidden.length <= HIDDEN_INLINE ? hidden.map(chip) : []),
+    hidden.length > HIDDEN_INLINE ? el('details', { class: 'graph-hidden', attrs: { 'data-morph': 'hidden' } }, el('summary', { class: 'graph-branch is-hidden', text: `${hidden.length} hidden` }), el('div', { class: 'graph-hidden-list' }, ...hidden.map(chip))) : null,
+    hidden.length === 0 && !byHand
+      ? null
+      : el(
+          'span',
+          { class: 'graph-branch-actions' },
+          hidden.length === 0 ? null : el('button', { class: 'btn btn-small btn-quiet', type: 'button', text: 'show all', title: 'Draw every branch of this repository', attrs: { 'data-branches': 'all' } }),
+          byHand ? el('button', { class: 'btn btn-small btn-quiet', type: 'button', text: 'defaults', title: 'Forget what was shown and hidden by hand here: the board’s rule alone', attrs: { 'data-branches': 'reset' } }) : null,
+        ),
+  )
+}
+
+/** The graph of a repository's history, with a line that says what it holds and the branches to choose from. */
+export function graphView(state: RepoState, graph: Graph, layout: Layout): HTMLElement {
   const commits = graph.commits
   const checks = checksBySha(state)
   const { node, width } = lanes(commits)
@@ -127,6 +183,7 @@ export function graphView(state: RepoState, graph: Graph): HTMLElement {
           ? null
           : el('span', { class: 'graph-fetched', title: `The history was fetched ${exact(graph.fetchedAt)}` }, icon('clock', { size: 11 }), timeAgo(graph.fetchedAt)),
     ),
+    branchBar(state, graph, layout),
     graph.state === 'failed' ? el('p', { class: 'graph-problem' }, icon('triangle-exclamation-point', { size: 12 }), graph.message) : null,
     el('div', { class: 'graph', attrs: { style: `--graph-lanes: ${width}px; --graph-row: ${ROW}px` } }, node, el('ol', { class: 'graph-rows' }, ...commits.map((commit) => row(commit, state, checks)))),
     graph.truncated ? el('p', { class: 'hint graph-more' }, `The newest ${num(commits.length)}. The rest is on `, link(`${state.repo.url}/commits/${pathOf(state.repo.defaultBranch)}`, { text: 'GitHub' }), '.') : null,

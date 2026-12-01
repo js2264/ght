@@ -4,15 +4,29 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { GitHistory } from '../node/history'
-import { parseLog, parseRefList } from '../src/engine/history'
+import { parseLog, parseRefHeads, refsBySha } from '../src/engine/history'
 
 describe('the history, read', () => {
-  it('reads the refs as chips, an annotated tag at the commit it tags', () => {
+  it('reads the refs with their heads’ authors, an annotated tag at the commit it tags', () => {
     const a = 'a'.repeat(40)
     const b = 'b'.repeat(40)
-    const refs = parseRefList(`${a}  refs/heads/main\n${'c'.repeat(40)} ${a} refs/tags/v1.0\n${b}  refs/pull/12/head\n${b}  refs/heads/js/x\n${b}  refs/remotes/origin/x\n`)
-    expect(refs.get(a)).toEqual([{ kind: 'branch', name: 'main' }, { kind: 'tag', name: 'v1.0' }])
-    expect(refs.get(b)).toEqual([{ kind: 'pull', name: '12' }, { kind: 'branch', name: 'js/x' }])
+    const line = (...fields: string[]): string => fields.join('\u0000')
+    const heads = parseRefHeads(
+      [
+        line(a, '', 'refs/heads/main', 'Ann Smith', '', '2026-12-01T10:00:00+01:00', ''),
+        line('c'.repeat(40), a, 'refs/tags/v1.0', '', 'Ann Smith', '', '2026-12-01T10:00:00+01:00'),
+        line(b, '', 'refs/pull/12/head', 'dependabot[bot]', '', '2026-11-30T10:00:00Z', ''),
+        line(b, '', 'refs/heads/js/x', 'dependabot[bot]', '', '2026-11-30T10:00:00Z', ''),
+        line(b, '', 'refs/remotes/origin/x', 'Ann', '', '', ''),
+      ].join('\n'),
+    )
+    expect(heads).toEqual([
+      { kind: 'branch', name: 'main', sha: a, author: 'Ann Smith', date: '2026-12-01T10:00:00+01:00' },
+      { kind: 'tag', name: 'v1.0', sha: a, author: 'Ann Smith', date: '2026-12-01T10:00:00+01:00' },
+      { kind: 'pull', name: '12', sha: b, author: 'dependabot[bot]', date: '2026-11-30T10:00:00Z' },
+      { kind: 'branch', name: 'js/x', sha: b, author: 'dependabot[bot]', date: '2026-11-30T10:00:00Z' },
+    ])
+    expect(refsBySha(heads).get(a)).toEqual([{ kind: 'branch', name: 'main' }, { kind: 'tag', name: 'v1.0' }])
   })
 
   it('keeps a subject whatever it holds, and drops a record that is not whole', () => {
@@ -90,6 +104,24 @@ describe('the history-only clones', () => {
     expect(refs).not.toContainEqual({ kind: 'branch', name: 'feature' })
     expect(refs).not.toContainEqual({ kind: 'pull', name: '7' })
     expect((await store.read('o/r', { pulls: [], limit: 2 })).truncated).toBe(true)
+  })
+
+  it('reads only the refs chosen, and again without fetching', async () => {
+    const store = new GitHistory({ dir: join(root, 'cache'), token: null, remote: () => `file://${upstream}` })
+    git('checkout', '-q', '-b', 'gh-pages')
+    commit('deploy', 'site.html')
+    git('checkout', '-q', 'main')
+    const all = await store.read('o/r', { pulls: [], limit: 50 })
+    expect(all.commits.map((each) => each.subject)).toContain('deploy')
+    expect(all.refs.find((ref) => ref.name === 'gh-pages')).toMatchObject({ kind: 'branch', author: 'Ann' })
+    commit('after the read')
+    const chosen = await store.read('o/r', { pulls: [], limit: 50, fetch: false, choose: (refs) => refs.filter((ref) => ref.name !== 'gh-pages') })
+    // Not fetched: the newest upstream commit is not there; gh-pages' commit is not read.
+    expect(chosen.commits.map((each) => each.subject)).not.toContain('after the read')
+    expect(chosen.commits.map((each) => each.subject)).not.toContain('deploy')
+    // The tag still marks its commit, though tags draw nothing of their own.
+    expect(chosen.commits.flatMap((each) => each.refs)).toContainEqual({ kind: 'tag', name: 'v1.0' })
+    expect(chosen.commits.flatMap((each) => each.refs)).not.toContainEqual({ kind: 'branch', name: 'gh-pages' })
   })
 
   it('refuses a key that is not owner/name', async () => {

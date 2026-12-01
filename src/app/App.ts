@@ -21,6 +21,7 @@ import type { View } from '../ui/board/filters'
 import { KEYS, type Command } from '../ui/commands'
 import { HEALTH_SORT_KEY, healthColumn, metaColumn, metaTreeColumn, readHealthSort, treeColumn, triageColumn, type HealthSort } from '../ui/columns'
 import { repositoryColumn } from '../ui/repository'
+import { resetBranches, showAllBranches, toggleBranch } from '../branches'
 import { el, isTypingTarget, link, writePref } from '../ui/dom'
 import { Drawer } from '../ui/Drawer'
 import { icon, iconButton, type IconName } from '../ui/icons'
@@ -79,7 +80,7 @@ export class App {
   private paintQueued = false
   private healthSort: HealthSort = readHealthSort()
   /** What the Tree column was last drawn from, so a change elsewhere does not draw it again. */
-  private treeDrawn: { state: RepoState | null; graph: Snapshot['graph'] } | null = null
+  private treeDrawn: { state: RepoState | null; graph: Snapshot['graph']; layout: Snapshot['layout'] } | null = null
 
   constructor(private readonly engine: EngineClient) {
     this.snapshot = engine.snapshot()
@@ -103,6 +104,12 @@ export class App {
           return
         }
         if (target.closest('a') !== null) return
+        // A branch of the history: one click draws or hides it (SPECS §3.6).
+        const branch = target.closest<HTMLElement>('[data-branch], [data-branches]')
+        if (branch !== null) {
+          this.onBranch(branch.dataset['branch'] ?? null, branch.dataset['branches'] ?? null)
+          return
+        }
         const pick = target.closest<HTMLElement>('[data-pick]')
         if (pick !== null) this.board.select(pick.dataset['pick'] ?? null, true)
       })
@@ -259,13 +266,28 @@ export class App {
       // or its history changed, not on every change to anything.
       const drawn = this.treeDrawn
       if (!this.columns.right3.isOpen) this.treeDrawn = null
-      else if (drawn === null || drawn.state !== state || drawn.graph !== snapshot.graph) {
-        this.columns.right3.setContent(...treeColumn(state, snapshot.graph))
-        this.treeDrawn = { state, graph: snapshot.graph }
+      else if (drawn === null || drawn.state !== state || drawn.graph !== snapshot.graph || drawn.layout !== snapshot.layout) {
+        this.columns.right3.setContent(...treeColumn(state, snapshot.graph, snapshot.layout))
+        this.treeDrawn = { state, graph: snapshot.graph, layout: snapshot.layout }
       }
     }
     if (this.columns.left1.isOpen) this.columns.left1.setContent(...triageColumn(snapshot))
     if (this.columns.left2.isOpen) this.columns.left2.setContent(...healthColumn(snapshot, this.healthSort))
+  }
+
+  /** A branch chip of the Tree column, or one of its bar's actions: the layout changed, and kept. */
+  private onBranch(name: string | null, action: string | null): void {
+    const state = this.selectedState()
+    const graph = this.snapshot.graph
+    if (state === null || graph === null || graph.key !== state.repo.key) return
+    const layout = this.snapshot.layout
+    const key = state.repo.key
+    if (action === 'all') this.configure({ layout: showAllBranches(layout, key, graph.branches) })
+    else if (action === 'reset') this.configure({ layout: resetBranches(layout, key) })
+    else {
+      const branch = graph.branches.find((each) => each.name === name)
+      if (branch !== undefined) this.configure({ layout: toggleBranch(layout, key, branch, state.repo.defaultBranch) })
+    }
   }
 
   private onSelect(key: string | null): void {

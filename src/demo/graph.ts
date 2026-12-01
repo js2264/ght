@@ -9,7 +9,7 @@
  * Deterministic per repository, so a picture comes out the same twice.
  */
 
-import type { GraphCommit, GraphRef, RepoState } from '../model'
+import type { GraphCommit, GraphRef, RefHead, RepoState } from '../model'
 import { rng, sha } from './data'
 
 const HOUR = 60 * 60 * 1000
@@ -66,8 +66,15 @@ function previous(tag: string): string {
   return `${v}${Math.max(0, major - 1)}.9.9`
 }
 
-/** A made-up history for a demo repository: its commits newest first, and whether more lies beyond. */
-export function demoGraph(state: RepoState): { commits: GraphCommit[]; truncated: boolean } {
+/** Repositories whose site is published from a `gh-pages` branch, in the demo. */
+const PAGES = new Set(['js2264/chromosomix', 'js2264/OHCA', 'koszullab/chromosight'])
+
+/**
+ * A made-up history for a demo repository: its commits newest first, whether
+ * more lies beyond, and every ref with the author of its newest commit — as
+ * the desktop app's clone would give them, before any branch is hidden.
+ */
+export function demoGraph(state: RepoState): { commits: GraphCommit[]; truncated: boolean; refs: RefHead[] } {
   const random = rng(seedOf(state.repo.key))
   const pick = <T>(items: T[]): T => items[Math.floor(random() * items.length)] as T
   let said = ''
@@ -80,7 +87,7 @@ export function demoGraph(state: RepoState): { commits: GraphCommit[]; truncated
   }
   const owner = state.repo.owner
   const def = state.branches.find((branch) => branch.name === state.repo.defaultBranch) ?? state.branches[0]
-  if (def === undefined) return { commits: [], truncated: false }
+  if (def === undefined) return { commits: [], truncated: false, refs: [] }
   const nodes = new Map<string, Node>()
 
   // The default branch: the commits its card lists, then older ones made up.
@@ -143,6 +150,33 @@ export function demoGraph(state: RepoState): { commits: GraphCommit[]; truncated
     ;(own[0] as Node).refs.push({ kind: 'branch', name: branch.name })
   }
 
+  // A Bioconductor package's release branches, each forked at a release and
+  // given its version bump: what Bioconductor's own git keeps.
+  if (state.packages.some((pkg) => pkg.registry === 'bioconductor')) {
+    const version = state.packages.find((pkg) => pkg.registry === 'bioconductor')?.version ?? '1.0.0'
+    const [major, minor] = version.split('.').map(Number) as [number, number]
+    for (const [index, release] of [[0, '3_22'], [1, '3_21']] as const) {
+      const forked = (main[Math.min(main.length - 1, known + 4 + index * 24)] as Node).date
+      const base = main.find((node) => node.date <= forked) ?? (main[main.length - 1] as Node)
+      const bump: Node = { sha: sha(random), date: base.date + 3 * 24 * HOUR, subject: `Bump version to ${major}.${minor - index * 2}.1`, author: owner, parents: [base.sha], refs: [{ kind: 'branch', name: `RELEASE_${release}` }] }
+      nodes.set(bump.sha, bump)
+    }
+  }
+
+  // A published site: an orphan branch of deploys, made by a bot.
+  if (PAGES.has(state.repo.key)) {
+    let parent = sha(random)
+    let date = (main[Math.min(main.length - 1, 30)] as Node).date
+    let head: Node | null = null
+    for (let step = 0; step < 6; step += 1) {
+      date += (2 + random() * 60) * HOUR
+      head = { sha: sha(random), date, subject: `Deploy ${sha(random).slice(0, 7)} to gh-pages`, author: 'github-actions[bot]', parents: [parent], refs: [] }
+      nodes.set(head.sha, head)
+      parent = head.sha
+    }
+    head?.refs.push({ kind: 'branch', name: 'gh-pages' })
+  }
+
   // Each open pull request at its branch's head, or at a commit of its own off the default branch.
   for (const pull of state.pulls) {
     const branch = state.branches.find((each) => each.name === pull.head)
@@ -160,5 +194,6 @@ export function demoGraph(state: RepoState): { commits: GraphCommit[]; truncated
   const commits = [...nodes.values()]
     .sort((a, b) => b.date - a.date)
     .map((node): GraphCommit => ({ sha: node.sha, parents: node.parents, subject: node.subject, author: node.author, date: iso(node.date), refs: node.refs }))
-  return { commits, truncated: true }
+  const refs = commits.flatMap((commit) => commit.refs.map((ref): RefHead => ({ ...ref, sha: commit.sha, author: commit.author, date: commit.date })))
+  return { commits, truncated: true, refs }
 }
