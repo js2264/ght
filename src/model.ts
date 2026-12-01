@@ -152,6 +152,165 @@ export interface Workflow {
   active: boolean
 }
 
+/** A licence, as GitHub reads it from the repository's files. */
+export interface Licence {
+  /** The SPDX identifier (`MIT`, `GPL-3.0`), or `null` for one GitHub could not name. */
+  spdx: string | null
+  name: string
+}
+
+/** A release on GitHub, the latest one not a draft. */
+export interface Release {
+  tag: string
+  name: string
+  publishedAt: string
+  url: string
+  prerelease: boolean
+}
+
+/**
+ * What GitHub says of a repository beyond its activity (SPECS §6.2): the
+ * Repository column's facts. Read with one GraphQL query, again only when the
+ * repository was pushed to since (§3.2).
+ */
+export interface RepoInfo {
+  homepage: string | null
+  topics: string[]
+  licence: Licence | null
+  /** Languages by share of the code, biggest first, the shares adding up to one. */
+  languages: Array<{ name: string; share: number }>
+  watchers: number
+  forks: number
+  /** Open issues. */
+  issues: number
+  /** Commits on the default branch, or `null` on an empty repository. */
+  commits: number | null
+  createdAt: string
+  /** Kilobytes, as GitHub counts them. */
+  size: number
+  release: Release | null
+  releases: number
+  tags: number
+  /** The packages the repository's own files say it publishes (§3.5). */
+  packages: PackageRef[]
+  /** The repository's last push when this was read: read again once it moves. */
+  pushedAt: string
+}
+
+/** Where a package is published: the three registries ght reads (SPECS §3.5). */
+export type Registry = 'pypi' | 'bioconductor' | 'bioconda'
+
+export interface PackageRef {
+  registry: Registry
+  /** The name on that registry: `metator`, `HiContacts`, `bioconductor-hicontacts`. */
+  name: string
+}
+
+/** A build on Bioconductor's build machines, in the badge's words. */
+export type BuildState = 'ok' | 'warnings' | 'error' | 'timeout' | 'unknown'
+
+/** What a registry says of one package. */
+export interface PackageInfo extends PackageRef {
+  /** The package's page on the registry. */
+  url: string
+  /** What the registry serves: PyPI's and bioconda's latest version, Bioconductor's release. */
+  version: string | null
+  /** When that version was published, where the registry says. */
+  publishedAt: string | null
+  /** Downloads, over the period the registry counts them in. */
+  downloads: { count: number; period: 'last month' | 'all time'; label: string } | null
+  /** Bioconductor's devel version. */
+  devel: string | null
+  /** Bioconductor's builds of the release and of devel. */
+  build: { release: BuildState; devel: BuildState } | null
+  /** Bioconductor: `1005 / 2521` by downloads, and how many years the package has been in. */
+  rank: string | null
+  years: number | null
+  /** PyPI: the Pythons it installs on (`>=3.10`). */
+  requires: string | null
+  /** What could not be read, in a sentence; the rest is still drawn. */
+  problem: string | null
+  /** When the registry was last asked. */
+  checkedAt: string
+}
+
+/** A name that points at a commit of the history graph. */
+export interface GraphRef {
+  kind: 'branch' | 'tag' | 'pull'
+  /** The branch or tag name, or the pull request's number. */
+  name: string
+}
+
+/** A ref of a history clone and the commit it points at, as the engine reads them before choosing what to draw. */
+export interface RefHead extends GraphRef {
+  sha: string
+  /** The author of the commit it points at, as git has it. */
+  author: string
+  date: string
+}
+
+/**
+ * A branch of the selected repository's history, and whether the graph draws
+ * it (SPECS §3.6): every branch is listed, drawn or not, so that one click
+ * shows or hides it.
+ */
+export interface GraphBranch {
+  name: string
+  sha: string
+  author: string
+  date: string
+  /** The repository's default branch: always drawn. */
+  isDefault: boolean
+  /**
+   * Why it is not drawn — a pattern of the board's, a bot's newest commit, or
+   * a hand — or `null` when it is.
+   */
+  hiddenBy: 'pattern' | 'bot' | 'hand' | null
+  /** The rule that would hide it — a pattern, or `bot` — whether or not it is hidden. */
+  rule: string | null
+  /** Drawn by hand over that rule. */
+  shownByHand: boolean
+}
+
+/** One commit of a repository's history, as `git log` reads it from ght's own clone (SPECS §3.6). */
+export interface GraphCommit {
+  sha: string
+  parents: string[]
+  subject: string
+  /** The author's name as git has it: no login, no email. */
+  author: string
+  /** When it was committed: the order the graph is drawn in. */
+  date: string
+  refs: GraphRef[]
+}
+
+/**
+ * The history of the selected repository (SPECS §3.6, §6.2): every branch,
+ * tag and open pull request, newest first, from a history-only clone the
+ * engine keeps.
+ */
+export interface Graph {
+  key: string
+  /**
+   * `cloning` the first time, `fetching` when an older copy is being brought
+   * up to date (its commits are drawn meanwhile), `ready`, `failed`, or
+   * `unavailable` when there is no git to clone with.
+   */
+  state: 'cloning' | 'fetching' | 'ready' | 'failed' | 'unavailable'
+  /** A sentence on the state, for the column to say. */
+  message: string
+  /** Newest first, every commit after its children: those of the branches drawn. */
+  commits: GraphCommit[]
+  /** Every branch, drawn or not, and why. */
+  branches: GraphBranch[]
+  /** More history exists than was read. */
+  truncated: boolean
+  /** While cloning, how far: 0 to 1, or `null` when git does not say. */
+  progress: number | null
+  /** When the clone was last brought up to date. */
+  fetchedAt: string | null
+}
+
 /** Everything ght holds about one repository. */
 export interface RepoState {
   repo: Repo
@@ -170,6 +329,10 @@ export interface RepoState {
    * and the board sort by it (SPECS §4.1).
    */
   activity: string
+  /** What GitHub says beyond the activity, once read; `null` until then. */
+  info: RepoInfo | null
+  /** What the registries say of the packages {@link RepoInfo.packages} names. */
+  packages: PackageInfo[]
   /** What could not be read, in a sentence each, for the card to say. */
   problems: string[]
   /** Whether each part has been read at least once; a card says *reading…* until it has. */
@@ -248,7 +411,42 @@ export interface Layout {
   metarepos: Metarepo[]
   /** A repository not placed by hand is on the board if it moved in this many months; 0 is always. */
   idleMonths: number
+  /**
+   * Branches the history leaves out unless shown by hand (SPECS §3.6): name
+   * patterns, `*` standing for any run of characters, case ignored.
+   */
+  maskedBranches: string[]
+  /** Leave out, too, a branch whose newest commit a bot made. */
+  maskBotBranches: boolean
+  /** Branches shown or hidden by hand, per repository, over the two rules above. */
+  branches: Record<string, BranchChoice>
 }
+
+/** One repository's branches shown or hidden by hand. */
+export interface BranchChoice {
+  shown: string[]
+  hidden: string[]
+}
+
+/**
+ * The branches no reader of a history needs by default: published sites,
+ * Bioconductor's release branches, and the branches bots and release tools
+ * open and delete on their own.
+ */
+export const DEFAULT_MASKED_BRANCHES = [
+  'gh-pages',
+  'pages',
+  'pages-archive',
+  'RELEASE_*',
+  'dependabot/*',
+  'renovate/*',
+  'pre-commit-ci*',
+  'release-please--*',
+  'changeset-release/*',
+  'create-pull-request/*',
+  'gh-readonly-queue/*',
+  'snyk-*',
+]
 
 /** What the page may change about the configuration (SPECS §3.4). */
 export interface ConfigPatch {
@@ -263,6 +461,8 @@ export interface Snapshot {
   repos: RepoState[]
   queues: Queues
   layout: Layout
+  /** The selected repository's history, while one is selected (SPECS §3.6). */
+  graph: Graph | null
 }
 
 /** What changes, one message at a time, after the first snapshot. */
@@ -273,8 +473,9 @@ export type Change =
   | { type: 'queues'; queues: Queues }
   | { type: 'status'; status: EngineStatus }
   | { type: 'layout'; layout: Layout }
+  | { type: 'graph'; graph: Graph | null }
 
-export const DEFAULT_LAYOUT: Layout = { order: [], hidden: [], metarepos: [], idleMonths: 6 }
+export const DEFAULT_LAYOUT: Layout = { order: [], hidden: [], metarepos: [], idleMonths: 6, maskedBranches: DEFAULT_MASKED_BRANCHES, maskBotBranches: true, branches: {} }
 
 /** The person to draw when a source gives nobody. */
 export const NOBODY: Person = { login: null, name: 'unknown', avatar: null, url: null, bot: false }
@@ -318,6 +519,8 @@ export function emptyState(repo: Repo): RepoState {
     workflows: [],
     runs: [],
     activity: repo.pushedAt,
+    info: null,
+    packages: [],
     problems: [],
     loaded: { branches: false, pulls: false, runs: false },
   }

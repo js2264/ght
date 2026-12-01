@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { configText, configWriter, ownersOverride, parseBoard, parseConfig, updateConfigText } from '../node/config'
-import type { Layout } from '../src/model'
+import { DEFAULT_LAYOUT, type Layout } from '../src/model'
 import { serve } from '../node/serve'
 import { DemoEngine } from '../src/demo/engine'
 import { resolveInside } from '../electron/protocol'
@@ -23,16 +23,16 @@ describe('the configuration file', () => {
 
   it('keeps the board beside the owners, and reads back what it writes', () => {
     const config = { owners: ['js2264'], include: [], exclude: [] }
-    const layout: Layout = { order: ['meta:HiCverse', 'koszullab/metaTOR'], hidden: ['js2264/old'], metarepos: [{ name: 'HiCverse', repos: ['js2264/HiContacts', 'js2264/HiCool'], folded: true }], idleMonths: 3 }
+    const layout: Layout = { ...DEFAULT_LAYOUT, order: ['meta:HiCverse', 'koszullab/metaTOR'], hidden: ['js2264/old'], metarepos: [{ name: 'HiCverse', repos: ['js2264/HiContacts', 'js2264/HiCool'], folded: true }], idleMonths: 3, maskedBranches: ['gh-pages', 'RELEASE_*'], maskBotBranches: false, branches: { 'js2264/HiContacts': { shown: ['RELEASE_3_22'], hidden: ['js/old'] } } }
     const text = configText(config, layout)
     expect(parseConfig(text)).toEqual(config)
     expect(parseBoard(text)).toEqual(layout)
-    expect(parseBoard('board:\n  order: [nope nope]\n  idleMonths: -1\n')).toEqual({ order: [], hidden: [], metarepos: [], idleMonths: 6 })
+    expect(parseBoard('board:\n  order: [nope nope]\n  idleMonths: -1\n')).toEqual(DEFAULT_LAYOUT)
   })
 
   it('changes its own keys in place, and keeps a person’s comments and keys', () => {
     const before = '# mine: keep this\nowners:\n  - js2264 # me\n\ntheme: dark\n'
-    const layout: Layout = { order: ['js2264/ght'], hidden: [], metarepos: [], idleMonths: 6 }
+    const layout: Layout = { ...DEFAULT_LAYOUT, order: ['js2264/ght'] }
     const after = updateConfigText(before, { owners: ['js2264', 'koszullab'], include: [], exclude: [] }, layout)
     expect(after).toContain('# mine: keep this')
     expect(after).toContain('theme: dark')
@@ -47,7 +47,7 @@ describe('the configuration file', () => {
     const path = join(dir, 'config.yml')
     await writeFile(path, '# hand written\nowners: [js2264]\n')
     const write = configWriter(path, 10)
-    for (const months of [1, 2, 3]) write({ owners: ['js2264'], include: [], exclude: [] }, { order: [], hidden: [], metarepos: [], idleMonths: months })
+    for (const months of [1, 2, 3]) write({ owners: ['js2264'], include: [], exclude: [] }, { ...DEFAULT_LAYOUT, idleMonths: months })
     await new Promise((resolve) => setTimeout(resolve, 200))
     const text = await readFile(path, 'utf8')
     expect(parseBoard(text).idleMonths).toBe(3)
@@ -98,7 +98,7 @@ describe('ght serve', () => {
     const json = await fetch(`http://127.0.0.1:${port}/api/focus`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: 'js2264/ght' }) })
     expect(json.status).toBe(204)
     expect(json.headers.get('access-control-allow-origin')).toBeNull()
-    const layout = { order: ['koszullab/metaTOR'], hidden: [], metarepos: [], idleMonths: 2 }
+    const layout = { ...DEFAULT_LAYOUT, order: ['koszullab/metaTOR'], idleMonths: 2 }
     const configured = await fetch(`http://127.0.0.1:${port}/api/configure`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ layout }) })
     expect(configured.status).toBe(204)
     expect(engine.snapshot().layout).toEqual(layout)

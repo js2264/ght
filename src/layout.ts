@@ -18,8 +18,8 @@
  * **One metarepo per repository**: the first to claim one keeps it.
  */
 
-import type { Layout, Metarepo, RepoState } from './model'
-import { DEFAULT_LAYOUT, REPO_KEY } from './model'
+import type { BranchChoice, Layout, Metarepo, RepoState } from './model'
+import { DEFAULT_LAYOUT, DEFAULT_MASKED_BRANCHES, REPO_KEY } from './model'
 
 const KEY = REPO_KEY
 const META = 'meta:'
@@ -54,6 +54,30 @@ function keys(value: unknown): string[] {
   return [...new Set(value.filter((item): item is string => typeof item === 'string' && KEY.test(item)))]
 }
 
+/** A branch name git would take: no space, no control character, none of `~^:?*[\\`, not too long. */
+const BRANCH = /^[^\s\x00-\x1f\x7f~^:?*[\\]{1,255}$/
+/** A pattern of branch names: the same, with `*` allowed. */
+const PATTERN = /^[^\s\x00-\x1f\x7f~^:?[\\]{1,100}$/
+
+function stringList(value: unknown, pattern: RegExp, limit: number): string[] {
+  if (!Array.isArray(value)) return []
+  return [...new Set(value.filter((item): item is string => typeof item === 'string').map((item) => item.trim()).filter((item) => pattern.test(item)))].slice(0, limit)
+}
+
+/** The branches shown and hidden by hand, per repository, well formed; a repository with neither is dropped. */
+function branchChoices(value: unknown): Record<string, BranchChoice> {
+  const record = typeof value === 'object' && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {}
+  const out: Record<string, BranchChoice> = {}
+  for (const [key, raw] of Object.entries(record).slice(0, 500)) {
+    if (!KEY.test(key)) continue
+    const choice = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {}
+    const hidden = stringList(choice['hidden'], BRANCH, 500)
+    const shown = stringList(choice['shown'], BRANCH, 500).filter((name) => !hidden.includes(name))
+    if (shown.length > 0 || hidden.length > 0) out[key] = { shown, hidden }
+  }
+  return out
+}
+
 /** A layout from anywhere, made well formed: unknown fields dropped, duplicates and second claims removed. */
 export function normalizeLayout(raw: unknown): Layout {
   const record = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {}
@@ -78,7 +102,16 @@ export function normalizeLayout(raw: unknown): Layout {
   const hidden = keys(record['hidden'])
   const months = Number(record['idleMonths'])
   const idleMonths = Number.isInteger(months) && months >= 0 && months <= 120 ? months : DEFAULT_LAYOUT.idleMonths
-  return { order: order.filter((key) => !hidden.includes(key)), hidden, metarepos, idleMonths }
+  return {
+    order: order.filter((key) => !hidden.includes(key)),
+    hidden,
+    metarepos,
+    idleMonths,
+    // Absent, the default patterns; an empty list is a choice, and kept.
+    maskedBranches: Array.isArray(record['maskedBranches']) ? stringList(record['maskedBranches'], PATTERN, 60) : [...DEFAULT_MASKED_BRANCHES],
+    maskBotBranches: record['maskBotBranches'] !== false,
+    branches: branchChoices(record['branches']),
+  }
 }
 
 /** The metarepo a repository is in, if any. */

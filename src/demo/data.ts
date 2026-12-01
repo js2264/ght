@@ -19,6 +19,7 @@
 
 import type { Branch, Commit, JobState, Label, Person, Pull, Queues, RepoState, Run, Workflow } from '../model'
 import { activityOf, repoKey } from '../model'
+import { demoInfo, demoPackages } from './facts'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -661,10 +662,14 @@ export function demoRepos(now: number, seed = 2264): RepoState[] {
       workflows,
       runs,
       activity: '',
+      info: null,
+      packages: [],
       problems: [],
       loaded: { branches: true, pulls: true, runs: true },
     }
     state.activity = activityOf(state)
+    state.info = demoInfo(state, now)
+    state.packages = demoPackages(state, now)
     return state
   })
 }

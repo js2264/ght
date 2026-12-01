@@ -98,6 +98,15 @@ const LUCIDE = [
   'trash',
   'list-checks',
   'circle-check',
+  // step 3: the history and the Repository column
+  'package',
+  'scale',
+  'globe',
+  'circle-dot',
+  'calendar',
+  'hard-drive',
+  'download',
+  'loader-circle',
 ]
 
 /** Brand marks, from Simple Icons, drawn filled. */

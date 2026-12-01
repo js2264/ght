@@ -8,8 +8,9 @@
  * that says less, never a card that throws.
  */
 
-import type { Branch, Commit, Label, Person, Pull, Repo, ReviewState, Run, Workflow } from '../model'
+import type { Branch, Commit, Label, Person, Pull, Release, Repo, RepoInfo, ReviewState, Run, Workflow } from '../model'
 import { NOBODY, repoKey } from '../model'
+import { detectPackages } from './packages'
 import { rollupState, runState } from './states'
 
 type Json = Record<string, unknown>
@@ -326,4 +327,88 @@ export function restWorkflows(value: unknown, repoUrl: string): Workflow[] {
       active: flow['state'] === 'active',
     }
   })
+}
+
+// ---- what GitHub says beyond the activity ------------------------------------
+
+/**
+ * A repository's facts for the Repository column (SPECS §6.2), and the files
+ * that say which packages it publishes (§3.5), in one query. Sent when the
+ * repository was pushed to since it was last read — the discovery's list
+ * carries `pushed_at` — so a repository that does not move costs it once.
+ * `HEAD:` is the default branch; a file that is not there is `null`.
+ */
+export const INFO_QUERY = /* GraphQL */ `
+  query Info($owner: String!, $name: String!) {
+    repository(owner: $owner, name: $name) {
+      homepageUrl
+      createdAt
+      diskUsage
+      forkCount
+      licenseInfo { spdxId name }
+      repositoryTopics(first: 20) { nodes { topic { name } } }
+      languages(first: 8, orderBy: { field: SIZE, direction: DESC }) { totalSize edges { size node { name } } }
+      watchers { totalCount }
+      issues(states: OPEN) { totalCount }
+      releases(first: 5, orderBy: { field: CREATED_AT, direction: DESC }) {
+        totalCount
+        nodes { tagName name publishedAt url isPrerelease isDraft }
+      }
+      refs(refPrefix: "refs/tags/", first: 1) { totalCount }
+      defaultBranchRef { target { ... on Commit { history(first: 1) { totalCount } } } }
+      pyproject: object(expression: "HEAD:pyproject.toml") { ... on Blob { text } }
+      setupCfg: object(expression: "HEAD:setup.cfg") { ... on Blob { text } }
+      setupPy: object(expression: "HEAD:setup.py") { ... on Blob { text } }
+      rDescription: object(expression: "HEAD:DESCRIPTION") { ... on Blob { text } }
+    }
+  }
+`
+
+/** The text of a file the info query asked for, or `null` when the repository has none. */
+function blob(value: unknown): string | null {
+  const text = obj(value)['text']
+  return typeof text === 'string' ? text : null
+}
+
+/** One {@link INFO_QUERY} answer, as the repository's info; `pushedAt` is the push it was read at. */
+export function graphInfo(data: unknown, repo: Repo): RepoInfo {
+  const node = obj(obj(data)['repository'])
+  const languages = obj(node['languages'])
+  const total = int(languages['totalSize'])
+  const licence = obj(node['licenseInfo'])
+  const spdx = str(licence['spdxId'])
+  const releases = obj(node['releases'])
+  const latest = list(releases['nodes'])
+    .map(obj)
+    .find((item) => item['isDraft'] !== true && str(item['publishedAt']) !== '')
+  const release: Release | null =
+    latest === undefined
+      ? null
+      : { tag: str(latest['tagName']), name: str(latest['name']) || str(latest['tagName']), publishedAt: str(latest['publishedAt']), url: str(latest['url']), prerelease: latest['isPrerelease'] === true }
+  const history = obj(obj(obj(node['defaultBranchRef'])['target'])['history'])
+  return {
+    homepage: str(node['homepageUrl']) || null,
+    topics: list(obj(node['repositoryTopics'])['nodes'])
+      .map((item) => str(obj(obj(item)['topic'])['name']))
+      .filter((name) => name !== ''),
+    licence: Object.keys(licence).length === 0 ? null : { spdx: spdx === '' || spdx === 'NOASSERTION' ? null : spdx, name: str(licence['name'], 'Other') },
+    languages:
+      total > 0
+        ? list(languages['edges'])
+            .map(obj)
+            .map((edge) => ({ name: str(obj(edge['node'])['name']), share: int(edge['size']) / total }))
+            .filter((language) => language.name !== '')
+        : [],
+    watchers: int(obj(node['watchers'])['totalCount']),
+    forks: int(node['forkCount']),
+    issues: int(obj(node['issues'])['totalCount']),
+    commits: Object.keys(history).length === 0 ? null : int(history['totalCount']),
+    createdAt: str(node['createdAt']),
+    size: int(node['diskUsage']),
+    release,
+    releases: int(releases['totalCount']),
+    tags: int(obj(node['refs'])['totalCount']),
+    packages: detectPackages({ pyproject: blob(node['pyproject']), setupCfg: blob(node['setupCfg']), setupPy: blob(node['setupPy']), description: blob(node['rDescription']) }, repo),
+    pushedAt: repo.pushedAt,
+  }
 }

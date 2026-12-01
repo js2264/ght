@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Layout } from '../src/model'
+import { DEFAULT_LAYOUT, type GraphCommit, type Layout, type RefHead } from '../src/model'
+import type { HistoryStore } from '../src/engine/history'
 import { GitHubEngine, parseRepoKey, type Config } from '../src/engine/sync'
 
 /**
@@ -9,10 +10,11 @@ import { GitHubEngine, parseRepoKey, type Config } from '../src/engine/sync'
  */
 function fakeGitHub() {
   const etags = new Map<string, number>()
-  const counts = { rest: 0, unchanged: 0, graphql: 0 }
+  const counts = { rest: 0, unchanged: 0, graphql: 0, info: 0, registry: 0 }
+  let pushedAt = '2026-12-01T10:00:00Z'
   let graphqlFails = false
   const refused = new Set<string>()
-  const repo = (name: string) => ({ name, owner: { login: 'js2264' }, html_url: `https://github.com/js2264/${name}`, default_branch: 'main', pushed_at: '2026-12-01T10:00:00Z', fork: false, archived: false })
+  const repo = (name: string) => ({ name, owner: { login: 'js2264' }, html_url: `https://github.com/js2264/${name}`, default_branch: 'main', pushed_at: pushedAt, fork: false, archived: false })
   const body = (path: string): unknown => {
     if (path === '/user') return { login: 'js2264', type: 'User' }
     if (path.startsWith('/user/repos')) return [repo('chromokit'), repo('ght')]
@@ -28,11 +30,21 @@ function fakeGitHub() {
   const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input))
     const path = `${url.pathname}${url.search}`
+    if (url.host !== 'api.github.com') {
+      counts.registry += 1
+      if (url.href === 'https://pypi.org/pypi/chromokit/json') return new Response(JSON.stringify({ info: { name: 'chromokit', version: '0.2.1', requires_python: '>=3.11', package_url: 'https://pypi.org/project/chromokit/' }, urls: [{ upload_time_iso_8601: '2026-11-30T09:00:00Z' }] }))
+      return new Response('not here', { status: 404 })
+    }
     const rate = { 'x-ratelimit-resource': 'core', 'x-ratelimit-limit': '5000', 'x-ratelimit-remaining': '4900', 'x-ratelimit-reset': '1796140800' }
     if (url.pathname === '/graphql') {
       counts.graphql += 1
       if (graphqlFails) return new Response(JSON.stringify({ message: 'GraphQL is down' }), { status: 502 })
       const query = String(JSON.parse(String(init?.body)).query)
+      if (query.includes('query Info')) {
+        counts.info += 1
+        const name = String(JSON.parse(String(init?.body)).variables?.name)
+        return new Response(JSON.stringify({ data: { repository: { licenseInfo: { spdxId: 'MIT', name: 'MIT License' }, releases: { totalCount: 0, nodes: [] }, pyproject: name === 'chromokit' ? { text: '[project]\nname = "chromokit"\n' } : null } } }), { headers: { ...rate, 'x-ratelimit-resource': 'graphql' } })
+      }
       const data = query.includes('Refs')
         ? { repository: { parent: null, defaultBranchRef: null, refs: { nodes: [{ name: 'main', compare: { aheadBy: 0, behindBy: 0 }, target: { oid: 'abc', committedDate: '2026-12-01T10:00:00Z', history: { nodes: [{ oid: 'abc', messageHeadline: 'Fix', committedDate: '2026-12-01T10:00:00Z', url: 'u', author: { name: 'J', user: null }, statusCheckRollup: { state: 'SUCCESS' } }] } } }] } } }
         : { repository: { pullRequests: { nodes: [] } } }
@@ -56,6 +68,11 @@ function fakeGitHub() {
     counts,
     failGraphql(on: boolean) {
       graphqlFails = on
+    },
+    /** A push: the repository list answers anew, with the new `pushed_at`. */
+    push(at: string) {
+      pushedAt = at
+      etags.set('/user/repos', (etags.get('/user/repos') ?? 1) + 1)
     },
     refuse(owner: string) {
       refused.add(owner)
@@ -107,7 +124,8 @@ describe('the engine', () => {
     const github = fakeGitHub()
     const engine = new GitHubEngine({ token: 't', config: config({ include: [], exclude: ['js2264/ght'] }), fetch: github.fetcher })
     engine.start()
-    await settle(engine, () => engine.snapshot().repos[0]?.loaded.branches === true && engine.snapshot().repos[0]?.loaded.pulls === true)
+    // Settled: the branches and pull requests read, and the facts read once.
+    await settle(engine, () => engine.snapshot().repos[0]?.loaded.branches === true && engine.snapshot().repos[0]?.loaded.pulls === true && engine.snapshot().repos[0]?.info !== null)
     const before = github.counts.graphql
     engine.refresh('js2264/chromokit')
     await vi.advanceTimersByTimeAsync(3000)
@@ -140,6 +158,97 @@ describe('the engine', () => {
   })
 })
 
+describe('what the engine reads beyond the activity', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-01T12:00:00Z'))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('reads a repository’s facts once per push, and its packages from the registries', async () => {
+    const github = fakeGitHub()
+    const engine = new GitHubEngine({ token: 't', config: config({ exclude: ['js2264/ght'] }), fetch: github.fetcher })
+    engine.start()
+    await settle(engine, () => (engine.snapshot().repos[0]?.packages.length ?? 0) > 0)
+    const state = engine.snapshot().repos[0]!
+    expect(state.info?.licence).toEqual({ spdx: 'MIT', name: 'MIT License' })
+    expect(state.info?.packages).toEqual([{ registry: 'pypi', name: 'chromokit' }, { registry: 'bioconda', name: 'chromokit' }])
+    // bioconda does not have it: only PyPI is shown.
+    expect(state.packages.map((info) => [info.registry, info.version])).toEqual([['pypi', '0.2.1']])
+    expect(github.counts.info).toBe(1)
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(github.counts.info).toBe(1)
+    // A push, seen by the next discovery, and the facts are read again.
+    github.push('2026-12-01T12:10:00Z')
+    engine.refresh()
+    await settle(engine, () => github.counts.info === 2)
+    engine.stop()
+  })
+
+  it('follows the selection’s history: said at once, read once the selection settles', async () => {
+    const github = fakeGitHub()
+    const commits: GraphCommit[] = [{ sha: 'a'.repeat(40), parents: [], subject: 'first', author: 'Ann', date: '2026-12-01T09:00:00Z', refs: [{ kind: 'branch', name: 'main' }] }]
+    const refs: RefHead[] = [
+      { kind: 'branch', name: 'main', sha: 'a'.repeat(40), author: 'Ann', date: '2026-12-01T09:00:00Z' },
+      { kind: 'branch', name: 'js/feature', sha: 'b'.repeat(40), author: 'Ann', date: '2026-12-01T08:00:00Z' },
+      { kind: 'branch', name: 'dependabot/npm/vite-6', sha: 'c'.repeat(40), author: 'dependabot[bot]', date: '2026-12-01T07:00:00Z' },
+      { kind: 'branch', name: 'docs-build', sha: 'd'.repeat(40), author: 'github-actions[bot]', date: '2026-12-01T06:00:00Z' },
+    ]
+    const reads: Array<{ key: string; pulls: number[]; fetch: boolean; chosen: string[] }> = []
+    const history: HistoryStore = {
+      available: async () => null,
+      has: async (key) => reads.some((read) => read.key === key),
+      read: async (key, options) => {
+        reads.push({ key, pulls: options.pulls, fetch: options.fetch !== false, chosen: (options.choose?.(refs) ?? refs).map((ref) => ref.name) })
+        return { commits, truncated: false, refs }
+      },
+    }
+    const engine = new GitHubEngine({ token: 't', config: config({ exclude: ['js2264/ght'] }), fetch: github.fetcher, history })
+    engine.start()
+    await settle(engine, () => engine.snapshot().repos.length === 1)
+    engine.focus('js2264/chromokit')
+    expect(engine.snapshot().graph).toMatchObject({ key: 'js2264/chromokit', state: 'fetching', commits: [] })
+    expect(reads).toEqual([])
+    await vi.advanceTimersByTimeAsync(500)
+    expect(engine.snapshot().graph).toMatchObject({ key: 'js2264/chromokit', state: 'ready', commits })
+    expect(reads).toHaveLength(1)
+    // The rule: Dependabot's branch by its name, the docs build by its bot.
+    expect(reads[0]!.chosen).toEqual(['main', 'js/feature'])
+    expect(engine.snapshot().graph?.branches.map((branch) => [branch.name, branch.hiddenBy])).toEqual([
+      ['main', null],
+      ['js/feature', null],
+      ['dependabot/npm/vite-6', 'pattern'],
+      ['docs-build', 'bot'],
+    ])
+    // Shown by hand: read again from the clone, without fetching.
+    const layout = engine.snapshot().layout
+    engine.configure({ layout: { ...layout, branches: { 'js2264/chromokit': { shown: ['docs-build'], hidden: ['js/feature'] } } } })
+    await vi.advanceTimersByTimeAsync(10)
+    expect(reads).toHaveLength(2)
+    expect(reads[1]).toMatchObject({ fetch: false, chosen: ['main', 'docs-build'] })
+    expect(engine.snapshot().graph?.branches.find((branch) => branch.name === 'docs-build')).toMatchObject({ hiddenBy: null, shownByHand: true, rule: 'bot' })
+    engine.focus('meta:apps')
+    expect(engine.snapshot().graph).toBeNull()
+    engine.focus(null)
+    expect(engine.snapshot().graph).toBeNull()
+    engine.stop()
+  })
+
+  it('says why there is no history where git cannot be run', async () => {
+    const github = fakeGitHub()
+    const history: HistoryStore = { available: async () => 'git is not installed.', has: async () => false, read: async () => ({ commits: [], truncated: false, refs: [] }) }
+    const engine = new GitHubEngine({ token: 't', config: config({ exclude: ['js2264/ght'] }), fetch: github.fetcher, history })
+    engine.start()
+    await settle(engine, () => engine.snapshot().repos.length === 1)
+    engine.focus('js2264/chromokit')
+    await vi.advanceTimersByTimeAsync(500)
+    expect(engine.snapshot().graph).toMatchObject({ state: 'unavailable', message: 'git is not installed.' })
+    engine.stop()
+  })
+})
+
 describe('the engine’s configuration, from the page', () => {
   beforeEach(() => {
     vi.useFakeTimers()
@@ -159,7 +268,7 @@ describe('the engine’s configuration, from the page', () => {
     await settle(engine, () => engine.snapshot().repos.length === 2)
     const sent = { order: ['js2264/chromokit', '../../etc'], hidden: ['js2264/ght'], metarepos: 'junk', idleMonths: 3 } as unknown as Layout
     engine.configure({ owners: ['js2264', 'koszullab', 'not an owner!'], exclude: ['js2264/ght', '../etc'], layout: sent })
-    expect(engine.snapshot().layout).toEqual({ order: ['js2264/chromokit'], hidden: ['js2264/ght'], metarepos: [], idleMonths: 3 })
+    expect(engine.snapshot().layout).toEqual({ ...DEFAULT_LAYOUT, order: ['js2264/chromokit'], hidden: ['js2264/ght'], metarepos: [], idleMonths: 3 })
     expect(engine.snapshot().status.owners).toEqual(['js2264', 'koszullab'])
     expect(engine.snapshot().status.exclude).toEqual(['js2264/ght'])
     expect(seen).toContain('layout')

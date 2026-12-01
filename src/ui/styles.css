@@ -2712,6 +2712,532 @@ a.card-chip:hover {
   color: var(--cx-on-accent);
 }
 
+/* ---- 3: the history graph (SPECS §6.2) ------------------------------------
+   One SVG of lanes behind a list of rows of the same height. A lane's colour
+   is a plot series, for telling lines apart; a commit's state is its ring. */
+
+.graph-card {
+  container-type: inline-size;
+  padding-bottom: 0.5rem;
+}
+
+.graph-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  color: var(--cx-text-dim);
+  font-size: var(--cx-step--1);
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.graph-head > :first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.graph-fetched {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 0.2rem;
+  color: var(--cx-text-faint);
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.graph-busy,
+.graph-spin {
+  display: inline-flex;
+  color: var(--cx-accent);
+  animation: refresh-turn 0.9s linear infinite;
+}
+
+.graph {
+  position: relative;
+  margin: 0 -0.8rem;
+}
+
+/* The branches, one toggle each: lit when drawn, plain and dashed with an
+   eye struck through when hidden — the mark and the border say it as well as
+   the colour. */
+.graph-branches {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.graph-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  max-width: 12rem;
+  padding: 0.05rem 0.45rem;
+  border: 1px solid var(--cx-border-strong);
+  border-radius: 999px;
+  background: none;
+  color: var(--cx-text-dim);
+  font: 600 var(--cx-step--2) / 1.6 var(--cx-mono);
+  cursor: pointer;
+  transition: background 120ms, border-color 120ms, color 120ms;
+}
+
+.graph-branch .icon {
+  flex: 0 0 auto;
+}
+
+.graph-branch-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.graph-branch[aria-pressed='true'] {
+  border-color: color-mix(in srgb, var(--cx-accent) 55%, transparent);
+  background: var(--cx-accent-soft);
+  color: var(--cx-accent);
+}
+
+.graph-branch.is-hidden {
+  border-style: dashed;
+}
+
+.graph-branch:hover:not(:disabled) {
+  border-color: var(--cx-accent);
+  color: var(--cx-accent);
+}
+
+.graph-branch:focus-visible {
+  outline: 2px solid var(--cx-accent);
+  outline-offset: 2px;
+}
+
+.graph-branch.is-default:disabled {
+  cursor: default;
+}
+
+.graph-hidden > summary {
+  list-style: none;
+}
+
+.graph-hidden > summary::-webkit-details-marker {
+  display: none;
+}
+
+.graph-hidden[open] {
+  flex-basis: 100%;
+}
+
+.graph-hidden-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-top: 0.3rem;
+}
+
+.graph-branch-actions {
+  display: inline-flex;
+  gap: 0.1rem;
+}
+
+.settings-check {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  margin-top: -0.4rem;
+  color: var(--cx-text-dim);
+  font-size: var(--cx-step--1);
+}
+
+.graph-lanes {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+.graph-lines path {
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+
+.graph-dots circle {
+  stroke-width: 2;
+}
+
+.graph-dots circle:not(.is-merge) {
+  stroke: var(--cx-bg-raised);
+}
+
+.graph-rows {
+  margin: 0;
+  padding: 0 0 0 var(--graph-lanes);
+  list-style: none;
+}
+
+.graph-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  height: var(--graph-row);
+  min-width: 0;
+  padding-right: 0.8rem;
+  font-size: var(--cx-step--1);
+}
+
+.graph-row:hover {
+  background: var(--cx-bg-sunken);
+}
+
+/* The chips give way before the subject does, but never below their own
+   minimums: a long branch name ends in an ellipsis, a number never. */
+.graph-refs {
+  display: inline-flex;
+  flex: 0 1 auto;
+  gap: 0.2rem;
+  min-width: 0;
+  max-width: 62%;
+}
+
+.graph-refs:empty {
+  display: none;
+}
+
+/* A chip keeps its whole width up to a cap, then ends in an ellipsis: never a stub. */
+.graph-ref {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 0.15rem;
+  min-width: 2.6rem;
+  max-width: 8.5rem;
+  padding: 0 0.35rem;
+  overflow: hidden;
+  border: 1px solid var(--cx-border-strong);
+  border-radius: 999px;
+  color: var(--cx-text-dim);
+  font: 600 var(--cx-step--2) / 1.55 var(--cx-mono);
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.graph-ref .icon {
+  flex: 0 0 auto;
+}
+
+.graph-ref.is-pull,
+.graph-ref.is-tag,
+.graph-ref.is-more {
+  flex-shrink: 0;
+}
+
+.graph-ref.is-more {
+  min-width: 0;
+  border-style: dotted;
+}
+
+.graph-ref:hover {
+  border-color: var(--cx-accent);
+  color: var(--cx-accent);
+}
+
+.graph-ref.is-default {
+  border-color: color-mix(in srgb, var(--cx-accent) 60%, transparent);
+  background: var(--cx-accent-soft);
+  color: var(--cx-accent);
+}
+
+.graph-ref.is-tag {
+  border-style: dashed;
+}
+
+.graph-ring {
+  flex: 0 0 auto;
+}
+
+/* The subject keeps room for a few words, whatever points at the commit. */
+.graph-subject {
+  flex: 1 1 0;
+  min-width: 5rem;
+  overflow: hidden;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.graph-subject:hover {
+  color: var(--cx-accent);
+}
+
+.graph-row.is-merge .graph-subject {
+  color: var(--cx-text-dim);
+}
+
+.graph-who {
+  flex: 0 1 6.5rem;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--cx-text-faint);
+  font-size: var(--cx-step--2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.graph-when {
+  flex: 0 0 auto;
+  color: var(--cx-text-faint);
+  font-size: var(--cx-step--2);
+  white-space: nowrap;
+}
+
+@container (max-width: 400px) {
+  .graph-who {
+    display: none;
+  }
+}
+
+.graph-more {
+  margin-top: 0.4rem;
+}
+
+.graph-more a {
+  color: var(--cx-accent);
+}
+
+.graph-problem {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid color-mix(in srgb, var(--cx-warn) 45%, var(--cx-border));
+  border-radius: 8px;
+  background: var(--cx-warn-soft);
+  color: var(--cx-text);
+  font-size: var(--cx-step--1);
+}
+
+.graph-problem .icon {
+  flex: 0 0 auto;
+  margin-top: 0.15rem;
+  color: var(--cx-warn);
+}
+
+.graph-cloning .column-card-head {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+/* ---- 4: everything about the repository (SPECS §6.2) ---------------------- */
+
+.repo-topics {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.repo-homepage {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  max-width: 100%;
+  margin-right: 0.2rem;
+  overflow: hidden;
+  color: var(--cx-accent);
+  font-size: var(--cx-step--1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repo-topic {
+  font-size: var(--cx-step--2);
+  text-decoration: none;
+}
+
+.repo-topic:hover {
+  border-color: var(--cx-accent);
+  color: var(--cx-accent);
+}
+
+.repo-numbers {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(6.2rem, 1fr));
+  gap: 0.35rem;
+}
+
+.repo-number {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  column-gap: 0.4rem;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--cx-border);
+  border-radius: 8px;
+  color: var(--cx-text);
+  text-decoration: none;
+}
+
+a.repo-number:hover {
+  border-color: var(--cx-accent);
+}
+
+.repo-number-mark {
+  grid-row: span 2;
+  color: var(--cx-text-faint);
+}
+
+.repo-number-value {
+  font: 700 var(--cx-step-0) / 1.2 var(--cx-sans);
+  font-variant-numeric: tabular-nums;
+}
+
+.repo-number-word {
+  color: var(--cx-text-dim);
+  font-size: var(--cx-step--2);
+}
+
+.languages {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.languages-bar {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+}
+
+.languages-bar > span {
+  min-width: 3px;
+}
+
+.languages-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.15rem 0.8rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--cx-step--1);
+}
+
+.languages-list li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.languages-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.languages-share {
+  color: var(--cx-text-faint);
+  font-size: var(--cx-step--2);
+}
+
+.repo-release {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  margin: 0;
+  color: var(--cx-text-dim);
+  font-size: var(--cx-step--1);
+}
+
+.repo-release-tag {
+  color: var(--cx-accent);
+  font-family: var(--cx-mono);
+  font-weight: 600;
+}
+
+.package-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.package {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--cx-border);
+}
+
+.package:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.package-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  margin: 0;
+  font-size: var(--cx-step-0);
+}
+
+.package-mark {
+  align-self: center;
+  color: var(--cx-text-faint);
+}
+
+.package-registry {
+  color: var(--cx-text-dim);
+  font-size: var(--cx-step--2);
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.package-name {
+  font-weight: 700;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.package-name:hover {
+  color: var(--cx-accent);
+}
+
+.package-lag,
+.package-problem {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.35rem;
+  margin: 0;
+  color: var(--cx-text-dim);
+  font-size: var(--cx-step--1);
+}
+
+.package-lag .icon,
+.package-problem .icon {
+  flex: 0 0 auto;
+  margin-top: 0.15rem;
+}
+
+.package-lag.is-late,
+.package-problem {
+  color: var(--cx-warn);
+}
+
 /* ---- narrow windows ------------------------------------------------------ */
 
 @media (max-width: 1100px) {

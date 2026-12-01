@@ -81,6 +81,23 @@ const STEPS = [
     },
   },
   {
+    name: 'tree-branch-shown',
+    hash: 'commits/js2264/chromosomix',
+    async act(page) {
+      await page.keyboard.press('3')
+      await page.locator('.panel-right-3 .graph-branch[data-branch="gh-pages"]').click()
+      await page.mouse.move(60, 860)
+    },
+  },
+  {
+    name: 'repository-packages',
+    hash: 'commits/js2264/HiContacts',
+    async act(page) {
+      await page.keyboard.press('3')
+      await page.locator('.panel-right-4 .packages').scrollIntoViewIfNeeded()
+    },
+  },
+  {
     name: 'drawer',
     hash: 'pulls/js2264/chromosomix',
     async act(page) {

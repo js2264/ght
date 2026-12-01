@@ -25,6 +25,9 @@ export function openSettings(snapshot: Snapshot, save: (patch: ConfigPatch) => v
   const include = el('textarea', { class: 'cx-textarea settings-list', attrs: { rows: '3', spellcheck: 'false', 'aria-label': 'Included repositories' }, value: snapshot.status.include.join('\n') })
   const exclude = el('textarea', { class: 'cx-textarea settings-list', attrs: { rows: '3', spellcheck: 'false', 'aria-label': 'Excluded repositories' }, value: snapshot.status.exclude.join('\n') })
   const months = el('input', { class: 'cx-input settings-months', type: 'number', value: String(snapshot.layout.idleMonths), attrs: { min: '0', max: '120', step: '1', 'aria-label': 'Months' } })
+  const masked = el('textarea', { class: 'cx-textarea settings-list', attrs: { rows: '4', spellcheck: 'false', 'aria-label': 'Branches left out of the history' }, value: snapshot.layout.maskedBranches.join('\n') })
+  const bots = el('input', { type: 'checkbox', attrs: { 'aria-label': 'And the branches a bot made' } })
+  bots.checked = snapshot.layout.maskBotBranches
   const field = (label: string, hint: string, control: HTMLElement): HTMLElement => el('label', { class: 'settings-field' }, el('span', { class: 'settings-label', text: label }), control, el('span', { class: 'hint', text: hint }))
 
   const modal = new Modal({
@@ -36,7 +39,12 @@ export function openSettings(snapshot: Snapshot, save: (patch: ConfigPatch) => v
         const idle = Number(months.value)
         save({
           ...(demo ? {} : { owners: lines(owners.value), include: lines(include.value), exclude: lines(exclude.value) }),
-          layout: { ...snapshot.layout, idleMonths: Number.isInteger(idle) && idle >= 0 && idle <= 120 ? idle : snapshot.layout.idleMonths },
+          layout: {
+            ...snapshot.layout,
+            idleMonths: Number.isInteger(idle) && idle >= 0 && idle <= 120 ? idle : snapshot.layout.idleMonths,
+            maskedBranches: lines(masked.value),
+            maskBotBranches: bots.checked,
+          },
         })
         close()
       })
@@ -47,12 +55,14 @@ export function openSettings(snapshot: Snapshot, save: (patch: ConfigPatch) => v
         'div',
         { class: 'settings' },
         demo
-          ? el('p', { class: 'hint settings-note', text: 'The demo tracks a fixed set of repositories; only the board’s rule is kept, in this browser.' })
+          ? el('p', { class: 'hint settings-note', text: 'The demo tracks a fixed set of repositories; the board’s rules — the months, the hidden branches — are kept, in this browser.' })
           : el('p', { class: 'hint settings-note', text: `Saved to ${snapshot.status.configPath || 'the configuration file'}.` }),
         field('owners', 'Every repository you can see of each, one login per line.', owners),
         field('include', 'More repositories, as owner/name, from owners not tracked whole.', include),
         field('exclude', 'Repositories left out, as owner/name.', exclude),
         field('on the board', 'A repository nobody placed is on the board if it moved within this many months; 0 for always.', el('span', { class: 'settings-unit' }, months, 'months')),
+        field('hidden branches', 'Branches the history leaves out until shown, one pattern per line: * stands for anything. A click on a branch in Tree overrides it.', masked),
+        el('label', { class: 'settings-check' }, bots, el('span', { text: 'and every branch whose newest commit a bot made' })),
         el('div', { class: 'settings-actions' }, cancel, saveButton),
       )
     },

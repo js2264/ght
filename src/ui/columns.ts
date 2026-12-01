@@ -4,26 +4,29 @@
  * - **1 — Triage**: what needs you, across every repository on the board, as
  *   one list to work down.
  * - **2 — Health**: every repository on the board on one line.
- * - **3 — Tree**: the selected repository's branches against its default one,
- *   or a metarepo's commits merged into one timeline. Step 3 makes it the full
- *   commit graph.
- * - **4 — Repository**: the selected repository at a glance and the way to each
- *   part of it on GitHub, or a metarepo's summary. Step 3 widens it to
- *   everything GitHub, PyPI, Bioconductor and bioconda say.
+ * - **3 — Tree**: the selected repository's history as a graph — every
+ *   branch, tag and open pull request — from the clone the engine keeps
+ *   (src/ui/graph.ts); its branches against the default one while that is
+ *   being read, or where it cannot be; a metarepo's commits merged into one
+ *   timeline.
+ * - **4 — Repository**: everything ght knows of the selected repository
+ *   (src/ui/repository.ts), or a metarepo's summary.
  *
  * A row that names a repository carries `data-pick`, and a click on it (not on
  * one of its links) selects that repository and brings its card into view;
  * the app listens once per column (src/app/App.ts).
  */
 
-import type { JobState, Metarepo, Person, Pull, RepoState, Snapshot } from '../model'
+import type { Graph, JobState, Layout, Metarepo, Person, Pull, RepoState, Snapshot } from '../model'
 import { now } from '../clock'
 import { STATE_RANK, STATE_WORDS, isMoving, worst } from '../engine/states'
-import { isOnBoard, metarepoOf } from '../layout'
+import { isOnBoard } from '../layout'
 import { el, link, readPref } from './dom'
 import { icon, type IconName } from './icons'
 import { avatar, num, ring } from './marks'
-import { exact, timeAgo } from './time'
+import { timeAgo } from './time'
+import { cloningView, graphView } from './graph'
+import { BUILD_STATE, behind } from './repository'
 import { pathOf, shortSha } from './board/cards'
 import { health } from './board/filters'
 
@@ -39,59 +42,7 @@ function onBoard(snapshot: Snapshot): RepoState[] {
   return snapshot.repos.filter((state) => isOnBoard(state, snapshot.layout, at))
 }
 
-// ---- 4: the repository ------------------------------------------------------
-
-export function repositoryColumn(state: RepoState | null, snapshot: Snapshot): HTMLElement[] {
-  if (state === null) return [nothingSelected('details')]
-  const repo = state.repo
-  const running = state.runs.filter((run) => isMoving(run.state)).length
-  const healthNow = health(state)
-  const meta = metarepoOf(snapshot.layout, repo.key)
-  const rows: Array<[string, string | HTMLElement]> = [
-    ['default branch', link(`${repo.url}/tree/${pathOf(repo.defaultBranch)}`, { text: repo.defaultBranch, class: 'mono' })],
-    ['health', el('span', { class: 'kv-state' }, ring(healthNow), STATE_WORDS[healthNow])],
-    ['visibility', repo.private ? 'private' : 'public'],
-    ...(repo.fork ? [['fork of', repo.parent === null ? 'unknown' : link(`https://github.com/${repo.parent}`, { text: repo.parent })] as [string, HTMLElement | string]] : []),
-    ...(repo.archived ? [['archived', 'yes: read-only'] as [string, string]] : []),
-    ...(meta === undefined ? [] : [['metarepo', meta.name] as [string, string]]),
-    ['board', isOnBoard(state, snapshot.layout, now()) ? 'on it' : 'off it (the drawer puts it back)'],
-    ['language', repo.language ?? '—'],
-    ['stars', num(repo.stars)],
-    ['last push', el('span', { title: exact(repo.pushedAt) }, timeAgo(repo.pushedAt))],
-    ['branches', num(state.branches.length)],
-    ['open PRs', num(state.pulls.length)],
-    ['workflows', num(state.workflows.length)],
-    ['running', num(running)],
-  ]
-  const go = (href: string, name: IconName, text: string): HTMLElement => link(href, { class: 'go-link' }, icon(name, { size: 14 }), el('span', { text }), icon('arrow-up-right', { size: 12, class: 'go-out' }))
-  return [
-    el(
-      'section',
-      { class: 'column-card', attrs: { 'data-morph': `repo:${repo.key}` } },
-      el('h3', { class: 'column-card-title' }, link(repo.url, { text: repo.key })),
-      repo.description === '' ? null : el('p', { class: 'column-lede', text: repo.description }),
-      el('dl', { class: 'cx-kv column-kv' }, ...rows.flatMap(([key, value]) => [el('dt', { text: key }), el('dd', {}, value)])),
-    ),
-    el(
-      'section',
-      { class: 'column-card' },
-      el('h3', { class: 'column-card-head', text: 'on GitHub' }),
-      el(
-        'nav',
-        { class: 'go-list' },
-        go(repo.url, 'github', 'code'),
-        go(`${repo.url}/commits/${pathOf(repo.defaultBranch)}`, 'git-commit-horizontal', 'commits'),
-        go(`${repo.url}/branches`, 'git-branch', 'branches'),
-        go(`${repo.url}/pulls`, 'git-pull-request', 'pull requests'),
-        go(`${repo.url}/actions`, 'circle-play', 'actions'),
-        go(`${repo.url}/issues`, 'circle-exclamation-point', 'issues'),
-        go(`${repo.url}/releases`, 'tag', 'releases'),
-        go(`${repo.url}/settings`, 'sliders-horizontal', 'settings'),
-      ),
-    ),
-    el('p', { class: 'hint column-note', text: 'Step 3 fills this column with everything GitHub, PyPI, Bioconductor and bioconda say about the repository.' }),
-  ]
-}
+// ---- 4: a metarepo --------------------------------------------------------------
 
 /** 4, for a metarepo: its members and what they add up to. */
 export function metaColumn(meta: Metarepo, members: RepoState[]): HTMLElement[] {
@@ -125,8 +76,27 @@ export function metaColumn(meta: Metarepo, members: RepoState[]): HTMLElement[] 
 
 // ---- 3: the tree --------------------------------------------------------------
 
-export function treeColumn(state: RepoState | null): HTMLElement[] {
-  if (state === null) return [nothingSelected('branches')]
+/**
+ * 3: the selected repository's history (src/ui/graph.ts) once it has been
+ * read; while it is first cloned, or where it cannot be — no git, a clone
+ * that failed — what the engine says, over the branches as their cards read
+ * them.
+ */
+export function treeColumn(state: RepoState | null, graph: Graph | null, layout: Layout): HTMLElement[] {
+  if (state === null) return [nothingSelected('history')]
+  const mine = graph !== null && graph.key === state.repo.key ? graph : null
+  // Drawn as soon as there is anything: a history with every branch hidden
+  // still has its bar, to show one again.
+  if (mine !== null && (mine.commits.length > 0 || mine.branches.length > 1)) return [graphView(state, mine, layout)]
+  const note =
+    mine === null || mine.state === 'fetching' || mine.state === 'cloning'
+      ? cloningView(state, mine ?? { key: state.repo.key, state: 'fetching', message: 'Reading the history…', commits: [], branches: [], truncated: false, progress: null, fetchedAt: null })
+      : el('p', { class: 'graph-problem', attrs: { 'data-morph': 'graph-problem' } }, icon('triangle-exclamation-point', { size: 12 }), mine.state === 'ready' ? 'This repository has no commit yet.' : mine.message)
+  return [note, ...branchList(state)]
+}
+
+/** The branches against the default one, as the cards read them. */
+function branchList(state: RepoState): HTMLElement[] {
   const repo = state.repo
   if (!state.loaded.branches) return [el('p', { class: 'card-empty is-reading', text: 'Reading the branches…' })]
   return [
@@ -159,7 +129,6 @@ export function treeColumn(state: RepoState | null): HTMLElement[] {
         }),
       ),
     ),
-    el('p', { class: 'hint column-note', text: 'Step 3 draws the full commit graph here: every branch, tag and pull request, from a local history-only clone.' }),
   ]
 }
 
@@ -190,7 +159,7 @@ export function metaTreeColumn(meta: Metarepo, members: RepoState[]): HTMLElemen
             ),
           ),
     ),
-    el('p', { class: 'hint column-note', text: 'The default branches of every repository in the metarepo, newest first. Step 3 draws them as one graph.' }),
+    el('p', { class: 'hint column-note', text: 'The default branches of every repository in the metarepo, newest first.' }),
   ]
 }
 
@@ -264,17 +233,39 @@ export function triageColumn(snapshot: Snapshot): HTMLElement[] {
       .map((branch) => ({ repo: state.repo.key, title: branch.name, href: `${state.repo.url}/compare/${pathOf(state.repo.defaultBranch)}...${pathOf(branch.name)}`, state: null, when: branch.date, person: null, note: `↑${branch.ahead}` })),
   )
 
+  // The registries: a Bioconductor build that fails, a release not served yet.
+  const builds: TriageRow[] = []
+  const lagging: TriageRow[] = []
+  for (const state of board) {
+    for (const pkg of state.packages) {
+      if (pkg.registry === 'bioconductor' && pkg.build !== null) {
+        for (const which of ['release', 'devel'] as const) {
+          const word = pkg.build[which]
+          if (word !== 'error' && word !== 'timeout') continue
+          builds.push({ repo: state.repo.key, title: `${which} ${which === 'release' ? (pkg.version ?? '') : (pkg.devel ?? '')}: build ${word}`, href: `https://bioconductor.org/checkResults/${which}/bioc-LATEST/${encodeURIComponent(pkg.name)}/`, state: BUILD_STATE[word], when: pkg.checkedAt, person: null, note: '' })
+        }
+      }
+      const release = state.info?.release ?? null
+      const tag = behind(release, pkg)
+      if (tag !== null && release !== null && at - Date.parse(release.publishedAt) > DAY) {
+        lagging.push({ repo: state.repo.key, title: `${tag} not on ${pkg.registry === 'pypi' ? 'PyPI' : 'bioconda'}: it serves ${pkg.version ?? 'nothing'}`, href: pkg.url, state: null, when: release.publishedAt, person: null, note: 'released' })
+      }
+    }
+  }
+
   const parts = [
     section('failing on the default branch', 'circle-exclamation-point', failing, 'The latest run of a workflow on the default branch failed.'),
+    section('Bioconductor builds failing', 'package', builds, 'The build machines could not build or check a package.'),
     section('reviews asked of you', 'user-check', snapshot.queues.review.map((pull) => pullRow(pull)), 'Anywhere on GitHub, not only on the board.'),
     section('changes requested on yours', 'pencil', changes, 'A reviewer asked for changes.'),
     section('yours, ready to merge', 'circle-check', ready, 'Approved, checks passed, no conflict.'),
     section('Dependabot, green', 'bot', bots, 'Checks passed: a press of merge each.'),
+    section('released, not yet published', 'hourglass', lagging, 'A release on GitHub more than a day old that PyPI or bioconda does not serve yet.'),
     section('gone quiet', 'hourglass', [...quietPulls, ...quietBranches], 'Your pull requests and branches untouched for a month.'),
   ].filter((part): part is HTMLElement => part !== null)
 
   if (parts.length === 0) {
-    return [el('div', { class: 'column-empty', attrs: { 'data-morph': 'triage-empty' } }, icon('list-checks', { size: 22, class: 'muted' }), el('p', { text: 'Nothing needs you.' }), el('p', { class: 'hint', text: 'Failing default branches, reviews, changes asked for and green pull requests appear here.' }))]
+    return [el('div', { class: 'column-empty', attrs: { 'data-morph': 'triage-empty' } }, icon('list-checks', { size: 22, class: 'muted' }), el('p', { text: 'Nothing needs you.' }), el('p', { class: 'hint', text: 'Failing default branches and builds, reviews, changes asked for, green pull requests and releases not yet published appear here.' }))]
   }
   return parts
 }
