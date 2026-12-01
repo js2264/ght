@@ -1,13 +1,13 @@
 {
-  "latest": "",
-  "versions": [],
-  "pulls": [
+  "latest": "f749c50",
+  "versions": [
     {
-      "number": 1,
-      "commit": "211d7a3",
-      "title": "Step 1: the engine, the board, the window, the desktop app and the versions",
-      "branch": "js/zen-bell-55rth9",
-      "date": "2026-12-01T16:51:38Z"
+      "commit": "f749c50",
+      "version": "0.1.0",
+      "date": "2026-12-01T17:53:04+01:00",
+      "subject": "feat: engine, the board, the window, the desktop app and the versions (#1)",
+      "tag": ""
     }
-  ]
+  ],
+  "pulls": []
 }
