@@ -1,25 +1,27 @@
 /**
- * What the top bar of each view sets (SPECS §5.4): which cards are on the
- * board, in what order, and how much each one says.
+ * What the top bar of each view sets (SPECS §5.4), and how the board is laid
+ * out from it and from the reader's arrangement (SPECS §5.5).
  *
  * One set of settings per view, because each view asks its own question of
- * the same board: the pull requests view hides the repositories with none
- * open, the Actions view can sort the red ones first. They are preferences,
- * kept in `localStorage` per view, as chromosomix keeps a column's fold.
+ * the same board: the pull requests view leaves out the repositories with
+ * nothing to show, the Actions view can keep to the failing ones. They are
+ * preferences, kept in `localStorage` per view, as chromosomix keeps a
+ * column's fold.
  *
- * The **order** of the board is one order for all three views (the brief's
- * "one hand-arranged board shared by C, P and A"): until step 2 makes it
- * draggable it is the order of activity, newest first, and the sorts here are
- * a view's temporary rearrangement of it.
+ * **The order is the reader's** (`your order`): the layout's order, the same in
+ * every view, with metarepos as frames. The other orders — most recent first,
+ * by name, failing first — rearrange the board for a while without touching
+ * that order, and a frame moves as one card in them.
  */
 
-import type { RepoState } from '../../model'
+import type { Layout, Metarepo, Pull, RepoState } from '../../model'
 import { STATE_RANK, worst } from '../../engine/states'
+import { boardEntries, members } from '../../layout'
 import { readPref, writePref } from '../dom'
 
 export type View = 'commits' | 'pulls' | 'actions'
 
-export type Sort = 'activity' | 'name' | 'failing'
+export type Sort = 'manual' | 'activity' | 'name' | 'failing'
 
 export interface Filters {
   /** An owner's login, or `''` for every owner. */
@@ -27,29 +29,48 @@ export interface Filters {
   /** Words a repository's name or description must contain. Not stored: a search is for now. */
   query: string
   forks: boolean
-  archived: boolean
   sort: Sort
   compact: boolean
   /** Commits: leave the bots' commits out of the lists. */
   hideBots: boolean
   /** Commits: the strip of other recently moved branches under the list. */
   branches: boolean
-  /** Pull requests: leave the repositories with nothing open off the board. */
-  onlyWithPulls: boolean
+  /** Pull requests: only the open ones; off adds the recently closed and merged, greyed. */
+  openOnly: boolean
+  /** Pull requests: only the ones you opened. */
+  mine: boolean
   drafts: boolean
   /** Pull requests: Dependabot's and the other bots' folded into one line per repository. */
   foldBots: boolean
   /** Actions: leave the repositories with no workflow off the board. */
   onlyWithRuns: boolean
+  /** Actions: only the repositories whose default branch is failing. */
+  failing: boolean
   /** Actions: only the default branch's runs, no section for the other branches. */
   defaultOnly: boolean
 }
 
-export const DEFAULTS: Record<View, Filters> = {
-  commits: { owner: '', query: '', forks: true, archived: false, sort: 'activity', compact: false, hideBots: false, branches: true, onlyWithPulls: false, drafts: true, foldBots: true, onlyWithRuns: false, defaultOnly: false },
-  pulls: { owner: '', query: '', forks: true, archived: false, sort: 'activity', compact: false, hideBots: false, branches: true, onlyWithPulls: true, drafts: true, foldBots: true, onlyWithRuns: false, defaultOnly: false },
-  actions: { owner: '', query: '', forks: true, archived: false, sort: 'activity', compact: false, hideBots: false, branches: true, onlyWithPulls: false, drafts: true, foldBots: true, onlyWithRuns: true, defaultOnly: false },
+const BASE: Filters = {
+  owner: '',
+  query: '',
+  forks: true,
+  sort: 'manual',
+  compact: false,
+  hideBots: false,
+  branches: true,
+  openOnly: false,
+  mine: false,
+  drafts: true,
+  foldBots: true,
+  onlyWithRuns: true,
+  failing: false,
+  defaultOnly: false,
 }
+
+export const DEFAULTS: Record<View, Filters> = { commits: { ...BASE }, pulls: { ...BASE }, actions: { ...BASE } }
+
+/** How far back a closed or merged pull request is still shown, greyed. */
+export const CLOSED_FOR = 14 * 24 * 60 * 60 * 1000
 
 const KEY = (view: View): string => `ght:filters:${view}`
 
@@ -64,7 +85,7 @@ export function loadFilters(view: View): Filters {
       if (key === 'query') continue
       if (typeof value === typeof out[key]) (out as unknown as Record<string, unknown>)[key] = value
     }
-    if (!['activity', 'name', 'failing'].includes(out.sort)) out.sort = 'activity'
+    if (!['manual', 'activity', 'name', 'failing'].includes(out.sort)) out.sort = 'manual'
     return out
   } catch {
     return { ...DEFAULTS[view] }
@@ -84,26 +105,88 @@ export function health(state: RepoState): ReturnType<typeof worst> {
   return worst([head, ...[...latest.values()].map((run) => run.state)])
 }
 
-/** The cards on the board for a view: filtered, then ordered. */
-export function visible(repos: RepoState[], view: View, filters: Filters): RepoState[] {
+/** The pull requests a card shows in the pull requests view, open and closed. */
+export function pullsShown(state: RepoState, filters: Filters, me: string | null, at: number): { open: Pull[]; closed: Pull[] } {
+  const mine = (pull: Pull): boolean => !filters.mine || (me !== null && pull.author.login === me)
+  const open = state.pulls.filter((pull) => (filters.drafts || !pull.draft) && mine(pull))
+  const closed = filters.openOnly ? [] : state.closed.filter((pull) => mine(pull) && pull.closedAt !== null && at - Date.parse(pull.closedAt) <= CLOSED_FOR)
+  return { open, closed }
+}
+
+/** Whether a repository passes a view's filters — not whether it is on the board, which the layout says. */
+export function passes(state: RepoState, view: View, filters: Filters, me: string | null, at: number): boolean {
+  const repo = state.repo
+  if (filters.owner !== '' && repo.owner !== filters.owner) return false
+  if (!filters.forks && repo.fork) return false
   const query = filters.query.trim().toLowerCase()
-  const shown = repos.filter((state) => {
-    const repo = state.repo
-    if (filters.owner !== '' && repo.owner !== filters.owner) return false
-    if (!filters.forks && repo.fork) return false
-    if (!filters.archived && repo.archived) return false
-    if (query !== '' && !`${repo.key} ${repo.description}`.toLowerCase().includes(query)) return false
-    if (view === 'pulls' && filters.onlyWithPulls && state.loaded.pulls && state.pulls.filter((pull) => filters.drafts || !pull.draft).length === 0) return false
-    if (view === 'actions' && filters.onlyWithRuns && state.loaded.runs && state.runs.length === 0) return false
-    return true
-  })
-  const byActivity = (a: RepoState, b: RepoState): number => (a.activity < b.activity ? 1 : a.activity > b.activity ? -1 : a.repo.key.localeCompare(b.repo.key))
-  switch (filters.sort) {
-    case 'name':
-      return shown.sort((a, b) => a.repo.name.localeCompare(b.repo.name, 'en', { sensitivity: 'base' }) || a.repo.owner.localeCompare(b.repo.owner))
-    case 'failing':
-      return shown.sort((a, b) => STATE_RANK[health(b)] - STATE_RANK[health(a)] || byActivity(a, b))
-    default:
-      return shown.sort(byActivity)
+  if (query !== '' && !`${repo.key} ${repo.description}`.toLowerCase().includes(query)) return false
+  if (view === 'pulls' && state.loaded.pulls) {
+    const { open, closed } = pullsShown(state, filters, me, at)
+    if (open.length === 0 && closed.length === 0) return false
   }
+  if (view === 'actions' && state.loaded.runs) {
+    if (filters.onlyWithRuns && state.runs.length === 0 && state.workflows.length === 0) return false
+    if (filters.failing && health(state) !== 'failed') return false
+  }
+  return true
+}
+
+export type BoardItem = { kind: 'repo'; state: RepoState } | { kind: 'meta'; meta: Metarepo; members: RepoState[] }
+
+export function itemKey(item: BoardItem): string {
+  return item.kind === 'repo' ? item.state.repo.key : `meta:${item.meta.name}`
+}
+
+function activity(item: BoardItem): string {
+  return item.kind === 'repo' ? item.state.activity : item.members.reduce((best, state) => (state.activity > best ? state.activity : best), '')
+}
+
+function itemHealth(item: BoardItem): number {
+  return item.kind === 'repo' ? STATE_RANK[health(item.state)] : Math.max(-1, ...item.members.map((state) => STATE_RANK[health(state)]))
+}
+
+function itemName(item: BoardItem): string {
+  return item.kind === 'repo' ? item.state.repo.name : item.meta.name
+}
+
+/**
+ * The board of a view: the layout's entries, each repository through the
+ * view's filters, each metarepo with the members that pass (and gone if none
+ * does), in the order the top bar asks for.
+ */
+export function arrange(repos: RepoState[], layout: Layout, view: View, filters: Filters, me: string | null, at: number): BoardItem[] {
+  const byKey = new Map(repos.map((state) => [state.repo.key, state]))
+  const items: BoardItem[] = []
+  for (const entry of boardEntries(repos, layout, at)) {
+    if (entry.kind === 'repo') {
+      const state = byKey.get(entry.key)
+      if (state !== undefined && passes(state, view, filters, me, at)) items.push({ kind: 'repo', state })
+      continue
+    }
+    const meta = layout.metarepos.find((each) => each.name === entry.name)
+    if (meta === undefined) continue
+    const shown = members(meta, repos, layout).filter((state) => passes(state, view, filters, me, at))
+    // An empty frame stands only where nothing narrows the board: it is
+    // where repositories are dropped, and a filter should not make it look
+    // like one that has nothing in it.
+    const narrowed = filters.owner !== '' || filters.query !== '' || !filters.forks || view !== 'commits'
+    if (shown.length === 0 && narrowed) continue
+    items.push({ kind: 'meta', meta, members: shown })
+  }
+  const byActivity = (a: BoardItem, b: BoardItem): number => (activity(a) < activity(b) ? 1 : activity(a) > activity(b) ? -1 : itemKey(a).localeCompare(itemKey(b)))
+  switch (filters.sort) {
+    case 'activity':
+      return items.sort(byActivity)
+    case 'name':
+      return items.sort((a, b) => itemName(a).localeCompare(itemName(b), 'en', { sensitivity: 'base' }) || itemKey(a).localeCompare(itemKey(b)))
+    case 'failing':
+      return items.sort((a, b) => itemHealth(b) - itemHealth(a) || byActivity(a, b))
+    default:
+      return items
+  }
+}
+
+/** Every repository the board shows, frames opened, in the board's order: what j and k walk. */
+export function shownRepos(items: BoardItem[]): RepoState[] {
+  return items.flatMap((item) => (item.kind === 'repo' ? [item.state] : item.meta.folded ? [] : item.members))
 }

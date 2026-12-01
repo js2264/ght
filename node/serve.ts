@@ -6,6 +6,7 @@
  *     GET  /api/events     every change, as server-sent events, starting with a whole snapshot
  *     POST /api/refresh    {"key": "owner/name" | null}
  *     POST /api/focus      {"key": "owner/name" | null}
+ *     POST /api/configure  {"layout"?, "owners"?, "include"?, "exclude"?} — checked by the engine
  *     GET  /…              the page (dist-server/app), any unknown path answered with index.html
  *
  * **Local only.** It listens on 127.0.0.1, and it answers only requests whose
@@ -52,11 +53,11 @@ function allowedHost(host: string | undefined, port: number): boolean {
   return host === `127.0.0.1:${port}` || host === `localhost:${port}` || host === `[::1]:${port}`
 }
 
-async function body(request: IncomingMessage): Promise<unknown> {
+async function body(request: IncomingMessage, limit = 10_000): Promise<unknown> {
   let text = ''
   for await (const chunk of request) {
     text += String(chunk)
-    if (text.length > 10_000) break
+    if (text.length > limit) return null
   }
   try {
     return JSON.parse(text) as unknown
@@ -97,6 +98,22 @@ export function serve(options: ServeOptions): Promise<{ url: string; close(): vo
         response.write(`event: change\ndata: ${JSON.stringify({ type: 'snapshot', snapshot: engine.snapshot() })}\n\n`)
         clients.add(response)
         request.on('close', () => clients.delete(response))
+        return
+      }
+      if (url.pathname === '/api/configure' && request.method === 'POST') {
+        if (!(request.headers['content-type'] ?? '').startsWith('application/json')) {
+          response.writeHead(415).end()
+          return
+        }
+        // A layout of a few hundred repositories and metarepos is tens of
+        // kilobytes; anything far past that is not one.
+        const patch = await body(request, 512_000)
+        if (typeof patch !== 'object' || patch === null || Array.isArray(patch)) {
+          response.writeHead(400).end()
+          return
+        }
+        engine.configure(patch)
+        response.writeHead(204).end()
         return
       }
       if ((url.pathname === '/api/refresh' || url.pathname === '/api/focus') && request.method === 'POST') {

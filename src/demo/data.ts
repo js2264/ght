@@ -106,6 +106,8 @@ interface RepoSeed {
   /** The default branch first; the rest are whatever has moved recently. */
   branches: BranchSeed[]
   pulls?: PullSeed[]
+  /** Recently merged or closed: `[number, title, minutes since, merged]`. */
+  closed?: Array<[number, string, number, boolean]>
   workflows?: WorkflowSeed[]
 }
 
@@ -189,6 +191,11 @@ const SEEDS: RepoSeed[] = [
       bump(188, 'vite', '6.4.3', '6.4.4', 3 * 60, 'npm_and_yarn'),
       bump(184, 'actions/upload-pages-artifact', '4', '5', 30 * 60, 'github_actions', 'done'),
     ],
+    closed: [
+      [189, 'Publish the command line as an image', 40, true],
+      [186, 'Analysis: insulation boundaries drawn as a track', 5 * 60, true],
+      [182, 'Draw the deck with WebGPU', 2 * 24 * 60, false],
+    ],
     workflows: [
       { name: 'Tests', file: 'test.yml', runs: 'rddddfdddd', jobs: 4 },
       { name: 'Preview pull requests', file: 'preview.yml', runs: 'qddddddd', event: 'pull_request', jobs: 1 },
@@ -225,6 +232,11 @@ const SEEDS: RepoSeed[] = [
       { number: 411, title: 'Pipeline crashes when a sample has no contacts', author: STUDENT, ago: 5 * 60, age: 4 * DAY / MINUTE, head: 'fix-empty-sample', review: 'approved', checks: 'done', add: 24, del: 6, comments: 3, labels: [BUG] },
       bump(410, 'numpy', '2.3.5', '2.4.0', 9 * 60, 'uv', 'failed'),
     ],
+    closed: [
+      [412, 'Report: the MAGs table carries completeness', 55, true],
+      [409, 'Bump the uv group with 3 updates', 3 * 24 * 60, true],
+      [407, 'Louvain on the GPU', 6 * 24 * 60, false],
+    ],
     workflows: [
       { name: 'CI', file: 'ci.yml', runs: 'fdddddfddd', jobs: 6 },
       { name: 'Docs', file: 'docs.yml', runs: 'dddddd', jobs: 1 },
@@ -247,6 +259,7 @@ const SEEDS: RepoSeed[] = [
       { name: 'js/app-layer', ago: 3 * 60, ahead: 2, behind: 0, commits: ['Panels: the strip a folded column stands on', 'Status bar: an item that opens upward'] },
     ],
     pulls: [{ number: 3, title: 'An app layer: columns, a drawer and a status bar', author: OWNER, ago: 3 * 60, age: 3 * 60, head: 'js/app-layer', draft: true, review: 'none', checks: 'running', add: 318, del: 12, comments: 0 }],
+    closed: [[2, 'Template fixes from metacooler’s migration, for 0.2.1', 9 * 60, true]],
     workflows: [
       { name: 'CI', file: 'ci.yml', runs: 'rddddd', jobs: 7 },
       { name: 'Site', file: 'site.yml', runs: 'dddddd', jobs: 9 },
@@ -268,6 +281,10 @@ const SEEDS: RepoSeed[] = [
       { number: 78, title: 'zoomify: one worker per resolution', author: OWNER, ago: 2 * DAY / MINUTE, age: 6 * DAY / MINUTE, head: 'zoomify-threads', review: 'required', checks: 'done', add: 158, del: 64, comments: 1, labels: [ENHANCEMENT] },
       bump(79, 'astral-sh/setup-uv', '6', '7', 7 * 60, 'github_actions'),
       bump(80, 'ruff', '0.14.6', '0.14.7', 6 * 60, 'uv'),
+    ],
+    closed: [
+      [77, 'Bump the actions group with 2 updates', 22 * 60, true],
+      [76, 'zoomify: a thread per chunk', 3 * 24 * 60, false],
     ],
     workflows: [
       { name: 'CI', file: 'ci.yml', runs: 'dddddddd', jobs: 5 },
@@ -330,6 +347,7 @@ const SEEDS: RepoSeed[] = [
     language: 'R',
     stars: 14,
     branches: [{ name: 'devel', ago: 8 * DAY / MINUTE + 30, commits: ['Bump version to 1.11.1', 'cisTransRatio(): one row per chromosome'] }],
+    closed: [[30, 'cisTransRatio(): one row per chromosome', 8 * 24 * 60, true]],
     pulls: [{ number: 31, title: 'Scalograms on a log scale', author: STUDENT, ago: 20 * DAY / MINUTE, age: 40 * DAY / MINUTE, head: 'scalogram-log', review: 'required', checks: 'done', add: 41, del: 9, comments: 2 }],
     workflows: [{ name: 'R-CMD-check', file: 'R-CMD-check.yaml', runs: 'dddd', jobs: 3 }],
   },
@@ -581,6 +599,8 @@ export function demoRepos(now: number, seed = 2264): RepoState[] {
       title: pull.title,
       url: `https://github.com/${key}/pull/${pull.number}`,
       author: pull.author,
+      state: 'open' as const,
+      closedAt: null,
       draft: pull.draft === true,
       createdAt: iso(now - pull.age * MINUTE),
       updatedAt: iso(now - pull.ago * MINUTE),
@@ -595,6 +615,28 @@ export function demoRepos(now: number, seed = 2264): RepoState[] {
       labels: pull.labels ?? [],
     }))
     pulls.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0))
+
+    const closed: Pull[] = (repoSeed.closed ?? []).map(([number, title, ago, merged]) => ({
+      repo: key,
+      number,
+      title,
+      url: `https://github.com/${key}/pull/${number}`,
+      author: title.startsWith('Bump') ? DEPENDABOT : OWNER,
+      state: merged ? 'merged' : 'closed',
+      closedAt: iso(now - ago * MINUTE),
+      draft: false,
+      createdAt: iso(now - (ago + 2 * 24 * 60) * MINUTE),
+      updatedAt: iso(now - ago * MINUTE),
+      head: `branch-${number}`,
+      base: defaultBranch,
+      review: merged ? 'approved' : 'none',
+      checks: merged ? 'done' : 'bypassed',
+      mergeable: null,
+      additions: 10 + ((number * 37) % 300),
+      deletions: (number * 13) % 90,
+      comments: number % 4,
+      labels: [],
+    }))
 
     const newest = repoSeed.branches.reduce((min, branch) => Math.min(min, branch.ago), Number.POSITIVE_INFINITY)
     const state: RepoState = {
@@ -615,6 +657,7 @@ export function demoRepos(now: number, seed = 2264): RepoState[] {
       },
       branches,
       pulls,
+      closed,
       workflows,
       runs,
       activity: '',
@@ -634,6 +677,8 @@ export function demoQueues(now: number): Queues {
     title,
     url: `https://github.com/${repo}/pull/${number}`,
     author,
+    state: 'open',
+    closedAt: null,
     draft: false,
     createdAt: iso(now - (ago + 600) * MINUTE),
     updatedAt: iso(now - ago * MINUTE),

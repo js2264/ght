@@ -5,37 +5,43 @@
  * column is in the layout and the board gives way to it; a drawer **floats
  * over** the body with a shadow to say so, is dragged by the edge that faces
  * the board, puts itself down on Escape, and takes neither the keyboard nor a
- * click outside itself — so a reader can run down the list with the board
- * still live behind it. It comes out of the left, where chromosomix's store
- * drawer does, because that is where the things to open come from.
+ * click outside itself.
  *
- * What it lists is every tracked repository, **one section per owner** in the
- * order the configuration names them, and in each section **the most recently
- * active first** (SPECS §4.1): the latest of the last push, the last update to
- * an open pull request and the last run. Each row says what state the default
- * branch's checks are in, how many pull requests are open and whether a
- * workflow is running, so the list is a glance at everything before it is a
- * way to one thing.
+ * It lists every tracked repository, **one section per owner** in the order
+ * the configuration names them, the most recently active first in each — and
+ * it is where the board is **chosen**: a click on a row puts that repository
+ * on the board or takes it off, a tick showing which, and each owner has *all*
+ * and *none*. A repository off the board is still tracked and still listed,
+ * dimmed. The crosshair at a row's end opens the repository in the Tree and
+ * Repository columns instead, and brings its card into view.
+ *
+ * Escape puts the drawer down **and nothing else**: what is open in the
+ * columns stays open (the brief).
  */
 
-import type { RepoState, Snapshot } from '../model'
+import type { Layout, RepoState, Snapshot } from '../model'
+import { now } from '../clock'
 import { isMoving } from '../engine/states'
+import { hide, isOnBoard, metarepoOf, show } from '../layout'
 import { el, link, readPref, writePref } from './dom'
 import { icon, iconButton } from './icons'
 import { keyCap, withKey } from './keys'
 import { ring } from './marks'
+import { setChildren } from './morph'
 import { resizeHandle } from './resizeHandle'
 import { timeAgo } from './time'
 import { KEYS } from './commands'
 
 const WIDTH_KEY = 'ght:drawer:width'
-const MIN_WIDTH = 300
-const DEFAULT_WIDTH = 380
+const MIN_WIDTH = 320
+const DEFAULT_WIDTH = 400
 const MAX_FRACTION = 0.9
 
 export interface DrawerOptions {
-  /** A row was chosen: select the repository and bring its card into view. */
+  /** Open a repository in the columns and bring its card into view. */
   onPick(key: string): void
+  /** A new arrangement: repositories put on or taken off the board. */
+  onLayout(layout: Layout): void
 }
 
 /** The repositories of a snapshot, in sections per owner, each newest first. */
@@ -61,6 +67,7 @@ export class Drawer {
   readonly el: HTMLElement
   readonly toggle: HTMLButtonElement
   private readonly list = el('div', { class: 'drawer-list' })
+  private readonly summary = el('span', { class: 'drawer-summary' })
   private readonly search: HTMLInputElement
   private width: number
   private open = false
@@ -82,11 +89,40 @@ export class Drawer {
       attrs: { 'aria-label': 'Filter repositories', spellcheck: 'false' },
     })
     this.search.addEventListener('input', () => this.paint())
-    this.search.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter') {
-        const first = this.list.querySelector<HTMLElement>('.drawer-row')
-        first?.click()
+
+    // One listener for every row, reading the row's key when it runs: rows are
+    // kept across updates (SPECS §6.5), and a kept row must not act on what
+    // it was when it was first drawn.
+    this.list.addEventListener('click', (event) => {
+      const target = event.target as HTMLElement
+      if (target.closest('a') !== null) return
+      const open = target.closest<HTMLElement>('[data-open]')
+      if (open !== null) {
+        this.options.onPick(open.dataset['open'] as string)
+        return
       }
+      const bulk = target.closest<HTMLElement>('[data-bulk]')
+      if (bulk !== null) {
+        this.bulk(bulk.dataset['owner'] as string, bulk.dataset['bulk'] === 'all')
+        return
+      }
+      const row = target.closest<HTMLElement>('.drawer-row[data-key]')
+      if (row !== null) this.flip(row.dataset['key'] as string)
+    })
+    // A row is a checkbox to the keyboard too: Space or Enter flips it, the
+    // arrows walk the rows.
+    this.list.addEventListener('keydown', (event) => {
+      const row = event.target as HTMLElement
+      if (!row.classList.contains('drawer-row') || row.dataset['key'] === undefined) return
+      if (event.key === ' ' || event.key === 'Enter') {
+        event.preventDefault()
+        this.flip(row.dataset['key'])
+        return
+      }
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+      event.preventDefault()
+      const rows = [...this.list.querySelectorAll<HTMLElement>('.drawer-row')]
+      rows[rows.indexOf(row) + (event.key === 'ArrowDown' ? 1 : -1)]?.focus()
     })
 
     this.el = el(
@@ -98,9 +134,11 @@ export class Drawer {
         icon('folder-git-2', { size: 15, class: 'drawer-mark' }),
         el('h2', { class: 'drawer-title', text: 'Repositories' }),
         keyCap(KEYS.drawer, 'drawer-key'),
+        this.summary,
         iconButton('x', 'Close the drawer (Esc). Nothing is lost.', () => this.setOpen(false), { class: 'btn btn-icon btn-close', size: 14 }),
       ),
       el('div', { class: 'drawer-tools' }, icon('search', { size: 14, class: 'drawer-search-mark' }), this.search),
+      el('p', { class: 'drawer-hint', text: 'A click puts a repository on the board or takes it off; the crosshair opens it.' }),
       this.list,
       resizeHandle({
         side: 'left',
@@ -117,6 +155,10 @@ export class Drawer {
     this.paintToggle()
     window.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape' || !this.open || event.defaultPrevented) return
+      // The Escape is the drawer's: the window's own handler, which clears the
+      // selection, must not see it (the brief: close the drawer, keep what is
+      // open in Tree and Repository).
+      event.preventDefault()
       if (document.activeElement === this.search && this.search.value !== '') {
         this.search.value = ''
         this.paint()
@@ -138,9 +180,9 @@ export class Drawer {
     if (open) {
       this.setWidth(this.width)
       this.paint()
-      // Into the filter, so a reader can type a name at once; Escape gives the
-      // keyboard back to the board.
       this.search.focus({ preventScroll: true })
+    } else if (this.el.contains(document.activeElement)) {
+      ;(document.activeElement as HTMLElement).blur()
     }
   }
 
@@ -148,6 +190,21 @@ export class Drawer {
     this.snapshot = snapshot
     this.selected = selected
     if (this.open) this.paint()
+  }
+
+  private flip(key: string): void {
+    const snapshot = this.snapshot
+    const state = snapshot?.repos.find((each) => each.repo.key === key)
+    if (snapshot === null || state === undefined) return
+    const on = isOnBoard(state, snapshot.layout, now())
+    this.options.onLayout(on ? hide(snapshot.layout, [key]) : show(snapshot.layout, snapshot.repos, [key], now()))
+  }
+
+  private bulk(owner: string, on: boolean): void {
+    const snapshot = this.snapshot
+    if (snapshot === null) return
+    const keys = snapshot.repos.filter((state) => state.repo.owner === owner && isOnBoard(state, snapshot.layout, now()) !== on).map((state) => state.repo.key)
+    if (keys.length > 0) this.options.onLayout(on ? show(snapshot.layout, snapshot.repos, keys, now()) : hide(snapshot.layout, keys))
   }
 
   private setWidth(px: number): void {
@@ -158,48 +215,67 @@ export class Drawer {
 
   private paintToggle(): void {
     this.toggle.setAttribute('aria-expanded', String(this.open))
-    this.toggle.title = withKey(this.open ? 'Close the repositories drawer' : 'Every tracked repository, by owner, most recent first', KEYS.drawer)
+    this.toggle.title = withKey(this.open ? 'Close the repositories drawer' : 'Every tracked repository, by owner: choose what is on the board', KEYS.drawer)
   }
 
   private paint(): void {
-    if (this.snapshot === null) return
-    const groups = sections(this.snapshot, this.search.value)
+    const snapshot = this.snapshot
+    if (snapshot === null) return
+    const at = now()
+    const on = snapshot.repos.filter((state) => isOnBoard(state, snapshot.layout, at)).length
+    this.summary.textContent = `${on} of ${snapshot.repos.length} on the board`
+    const groups = sections(snapshot, this.search.value)
     if (groups.every((group) => group.repos.length === 0)) {
-      this.list.replaceChildren(
-        el('p', { class: 'empty-note', text: this.search.value === '' ? 'No repository is tracked yet.' : `No repository matches “${this.search.value}”.` }),
-      )
+      setChildren(this.list, el('p', { class: 'empty-note', text: this.search.value === '' ? 'No repository is tracked yet.' : `No repository matches “${this.search.value}”.`, attrs: { 'data-morph': 'empty' } }))
       return
     }
-    this.list.replaceChildren(
-      ...groups.map((group) =>
-        el(
+    setChildren(
+      this.list,
+      ...groups.map((group) => {
+        const shown = group.repos.filter((state) => isOnBoard(state, snapshot.layout, at)).length
+        return el(
           'section',
-          { class: 'drawer-section' },
+          { class: 'drawer-section', attrs: { 'data-key': `owner:${group.owner}` } },
           el(
             'h3',
             { class: 'drawer-owner' },
             link(`https://github.com/${group.owner}`, { class: 'drawer-owner-name', text: group.owner, title: `${group.owner} on GitHub` }),
-            el('span', { class: 'cx-count', text: String(group.repos.length) }),
+            el('span', { class: 'cx-count', text: `${shown}/${group.repos.length}`, title: `${shown} of ${group.repos.length} on the board` }),
+            el(
+              'span',
+              { class: 'drawer-bulk' },
+              el('button', { class: 'btn btn-small btn-quiet', type: 'button', text: 'all', title: `Put every repository of ${group.owner} on the board`, dataset: { bulk: 'all', owner: group.owner } }),
+              el('button', { class: 'btn btn-small btn-quiet', type: 'button', text: 'none', title: `Take every repository of ${group.owner} off the board`, dataset: { bulk: 'none', owner: group.owner } }),
+            ),
           ),
-          ...group.repos.map((state) => this.row(state)),
-        ),
-      ),
+          ...group.repos.map((state) => this.row(state, snapshot.layout, at)),
+        )
+      }),
     )
   }
 
-  private row(state: RepoState): HTMLElement {
+  private row(state: RepoState, layout: Layout, at: number): HTMLElement {
     const repo = state.repo
+    const on = isOnBoard(state, layout, at)
     const head = state.branches.find((branch) => branch.name === repo.defaultBranch)?.commits[0]
     const running = state.runs.filter((run) => isMoving(run.state)).length
     const pulls = state.pulls.length
-    const node = el(
-      'button',
+    const meta = metarepoOf(layout, repo.key)
+    const tick = el('input', { type: 'checkbox', attrs: { tabindex: '-1', 'aria-hidden': 'true' } })
+    tick.checked = on
+    return el(
+      'div',
       {
-        class: `drawer-row${repo.key === this.selected ? ' is-selected' : ''}`,
-        type: 'button',
-        title: repo.description === '' ? repo.key : `${repo.key} — ${repo.description}`,
-        attrs: { 'aria-current': repo.key === this.selected ? 'true' : 'false' },
+        class: `drawer-row${on ? '' : ' is-off'}${repo.key === this.selected ? ' is-selected' : ''}`,
+        attrs: {
+          'data-key': repo.key,
+          role: 'checkbox',
+          'aria-checked': String(on),
+          tabindex: '0',
+          title: `${on ? 'On the board: click to take it off' : 'Off the board: click to put it on'}${repo.description === '' ? '' : ` — ${repo.description}`}`,
+        },
       },
+      tick,
       ring(head?.checks ?? 'never', head === undefined ? 'No commit read yet' : `Default branch: ${head.headline}`),
       el(
         'span',
@@ -208,6 +284,7 @@ export class Drawer {
         repo.fork ? icon('git-fork', { size: 12, class: 'drawer-row-mark' }) : null,
         repo.private ? icon('lock', { size: 12, class: 'drawer-row-mark' }) : null,
         repo.archived ? icon('archive', { size: 12, class: 'drawer-row-mark' }) : null,
+        meta === undefined ? null : el('span', { class: 'drawer-row-meta', title: `In the metarepo ${meta.name}` }, icon('layers', { size: 11 }), meta.name),
       ),
       el(
         'span',
@@ -216,8 +293,7 @@ export class Drawer {
         pulls > 0 ? el('span', { class: 'drawer-fact', title: `${pulls} open pull request${pulls === 1 ? '' : 's'}` }, icon('git-pull-request', { size: 12 }), String(pulls)) : null,
         timeAgo(state.activity, 'drawer-row-time'),
       ),
+      el('button', { class: 'btn btn-icon drawer-open', type: 'button', title: `Open ${repo.name} in Tree and Repository`, attrs: { 'aria-label': `Open ${repo.key}` }, dataset: { open: repo.key } }, icon('crosshair', { size: 14 })),
     )
-    node.addEventListener('click', () => this.options.onPick(repo.key))
-    return node
   }
 }

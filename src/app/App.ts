@@ -8,23 +8,25 @@
  * views in the middle of them, the palette in the middle of the window, and
  * the window's own controls on the right.
  *
- * The view and the selected repository are in the address bar's hash —
- * `#pulls/koszullab/metaTOR` — so a reload lands where the reader was and a
- * link names a view.
+ * The view and the selection are in the address bar's hash —
+ * `#pulls/koszullab/metaTOR`, `#commits/meta:HiCverse` — so a reload lands
+ * where the reader was and a link names a view.
  */
 
 import type { EngineClient } from '../engine/client'
-import type { Change, RepoState, Snapshot } from '../model'
+import type { Change, ConfigPatch, Layout, RepoState, Snapshot } from '../model'
+import { dissolve, fold, group, isMetaKey, join, leave, members, metaName, metarepoOf } from '../layout'
 import { Board } from '../ui/board/Board'
 import type { View } from '../ui/board/filters'
 import { KEYS, type Command } from '../ui/commands'
-import { repositoryColumn, reservedColumn, treeColumn } from '../ui/columns'
-import { el, isTypingTarget, link } from '../ui/dom'
+import { HEALTH_SORT_KEY, healthColumn, metaColumn, metaTreeColumn, readHealthSort, repositoryColumn, treeColumn, triageColumn, type HealthSort } from '../ui/columns'
+import { el, isTypingTarget, link, writePref } from '../ui/dom'
 import { Drawer } from '../ui/Drawer'
 import { icon, iconButton, type IconName } from '../ui/icons'
 import { keyCap, keyLabel, matchesKeys, withKey } from '../ui/keys'
 import { dialogOpen, Modal } from '../ui/Modal'
 import { openPalette, openShortcuts, type PaletteItem } from '../ui/Palette'
+import { openSettings } from '../ui/Settings'
 import { LEFT_1, LEFT_2, RIGHT_3, RIGHT_4, SidePanel } from '../ui/SidePanel'
 import { StatusBar } from '../ui/StatusBar'
 import { ThemeToggle } from '../ui/ThemeToggle'
@@ -37,11 +39,30 @@ const VIEWS: Array<{ view: View; title: string; short: string; icon: IconName; k
   { view: 'actions', title: 'Actions', short: 'Actions', icon: 'circle-play', keys: KEYS.actions },
 ]
 
-function readHash(): { view: View; repo: string | null } {
-  const raw = decodeURIComponent(window.location.hash.replace(/^#\/?/, ''))
-  const [view, owner, name] = raw.split('/')
+/** One segment of the hash, read back; a segment that is not well encoded is taken as it stands. */
+function decodePart(part: string): string {
+  try {
+    return decodeURIComponent(part)
+  } catch {
+    return part
+  }
+}
+
+function readHash(): { view: View; key: string | null } {
+  const [view, ...rest] = window.location.hash.replace(/^#\/?/, '').split('/').map(decodePart)
   const known: View = view === 'pulls' || view === 'actions' ? view : 'commits'
-  return { view: known, repo: owner !== undefined && name !== undefined && owner !== '' && name !== '' ? `${owner}/${name}` : null }
+  const tail = rest.join('/')
+  if (tail.startsWith('meta:')) return { view: known, key: tail }
+  return { view: known, key: rest.length === 2 && rest[0] !== '' && rest[1] !== '' ? tail : null }
+}
+
+/**
+ * The hash for a view and a selection. A repository's key is safe as it is; a
+ * metarepo's name is anything a person typed, so each segment is encoded.
+ */
+function hashOf(view: View, key: string | null): string {
+  const encode = (part: string): string => encodeURIComponent(part).replace(/%3A/gi, ':')
+  return `#${view}${key === null ? '' : `/${key.split('/').map(encode).join('/')}`}`
 }
 
 export class App {
@@ -55,6 +76,7 @@ export class App {
   private snapshot: Snapshot
   private selected: string | null = null
   private paintQueued = false
+  private healthSort: HealthSort = readHealthSort()
 
   constructor(private readonly engine: EngineClient) {
     this.snapshot = engine.snapshot()
@@ -65,17 +87,35 @@ export class App {
       right3: new SidePanel(RIGHT_3, relayout),
       right4: new SidePanel(RIGHT_4, relayout),
     }
-    for (const panel of Object.values(this.columns)) panel.onFold(() => this.paintColumns())
+    for (const panel of Object.values(this.columns)) {
+      panel.onFold(() => this.paintColumns())
+      // A row naming a repository selects it; its links still go to GitHub.
+      panel.body.addEventListener('click', (event) => {
+        const target = event.target as HTMLElement
+        const sort = target.closest<HTMLElement>('[data-health-sort]')
+        if (sort !== null) {
+          this.healthSort = sort.dataset['healthSort'] as HealthSort
+          writePref(HEALTH_SORT_KEY, this.healthSort)
+          this.paintColumns()
+          return
+        }
+        if (target.closest('a') !== null) return
+        const pick = target.closest<HTMLElement>('[data-pick]')
+        if (pick !== null) this.board.select(pick.dataset['pick'] ?? null, true)
+      })
+    }
 
     this.board = new Board({
       onSelect: (key) => this.onSelect(key),
-      onRefresh: () => this.engine.refresh(),
+      onRefresh: () => this.refresh(),
+      onLayout: (layout) => this.configure({ layout }),
     })
     this.drawer = new Drawer({
       onPick: (key) => {
         this.board.select(key, true)
         if (window.innerWidth < 900) this.drawer.setOpen(false)
       },
+      onLayout: (layout) => this.configure({ layout }),
     })
 
     const brand = el(
@@ -87,7 +127,7 @@ export class App {
     brand.addEventListener('click', (event) => {
       event.preventDefault()
       this.board.select(null)
-      this.content.scrollTop = 0
+      this.board.el.scrollTop = 0
     })
 
     const switcher = el('nav', { class: 'view-switch', attrs: { 'aria-label': 'Views' } })
@@ -127,22 +167,14 @@ export class App {
         'div',
         { class: 'head-actions' },
         this.theme.el,
+        iconButton('settings', withKey('Settings: owners, repositories, the board', KEYS.settings), () => this.openSettings()),
         iconButton('keyboard', withKey('Keyboard shortcuts', KEYS.shortcuts), () => openShortcuts(this.commands())),
         source,
         iconButton('info', 'About ght', () => this.openAbout()),
       ),
     )
 
-    const body = el(
-      'div',
-      { class: 'app-body' },
-      this.columns.left1.el,
-      this.columns.left2.el,
-      this.board.el,
-      this.columns.right3.el,
-      this.columns.right4.el,
-      this.drawer.el,
-    )
+    const body = el('div', { class: 'app-body' }, this.columns.left1.el, this.columns.left2.el, this.board.el, this.columns.right3.el, this.columns.right4.el, this.drawer.el)
 
     this.el = el('div', { class: 'app' }, head, body, this.status.el)
 
@@ -151,22 +183,33 @@ export class App {
     this.paintViewSwitch()
     this.engine.subscribe((change) => this.onChange(change))
     this.paint()
-    if (hash.repo !== null) queueMicrotask(() => this.board.select(hash.repo, true))
+    if (hash.key !== null) {
+      const key = hash.key
+      queueMicrotask(() => this.board.select(key, true))
+    }
     window.addEventListener('keydown', (event) => this.onKey(event))
     window.addEventListener('hashchange', () => {
       const next = readHash()
       this.setView(next.view)
-      if (next.repo !== null && next.repo !== this.selected) this.board.select(next.repo, true)
+      if (next.key !== null && next.key !== this.selected) this.board.select(next.key, true)
     })
   }
 
-  private get content(): HTMLElement {
-    return this.board.el
+  private configure(patch: ConfigPatch): void {
+    this.engine.configure(patch)
+    // The page's own copy took the layout at once (src/app/connect.ts); the
+    // demo's took it in its own publish. Either way it is drawn now.
+    this.snapshot = this.engine.snapshot()
+    this.paint()
+  }
+
+  private refresh(): void {
+    this.board.toolbar.spin(this.snapshot.status.lastSync)
+    this.engine.refresh()
   }
 
   private onChange(change: Change): void {
     this.snapshot = this.engine.snapshot()
-    if (change.type === 'status' && this.paintQueued) return
     // Many changes arrive in a burst — forty repositories answering one
     // discovery — so they are drawn once per frame, not once each.
     if (this.paintQueued) return
@@ -175,6 +218,7 @@ export class App {
       this.paintQueued = false
       this.paint()
     })
+    void change
   }
 
   private paint(): void {
@@ -192,20 +236,30 @@ export class App {
   }
 
   private selectedState(): RepoState | null {
+    if (this.selected === null || isMetaKey(this.selected)) return null
     return this.snapshot.repos.find((state) => state.repo.key === this.selected) ?? null
   }
 
   private paintColumns(): void {
-    const state = this.selectedState()
-    if (this.columns.right4.isOpen) this.columns.right4.setContent(...repositoryColumn(state))
-    if (this.columns.right3.isOpen) this.columns.right3.setContent(...treeColumn(state))
-    if (this.columns.left1.isOpen) this.columns.left1.setContent(...reservedColumn(1, this.snapshot))
-    if (this.columns.left2.isOpen) this.columns.left2.setContent(...reservedColumn(2, this.snapshot))
+    const snapshot = this.snapshot
+    const key = this.selected
+    const meta = key !== null && isMetaKey(key) ? snapshot.layout.metarepos.find((each) => each.name === metaName(key)) : undefined
+    if (meta !== undefined) {
+      const shown = members(meta, snapshot.repos, snapshot.layout)
+      if (this.columns.right4.isOpen) this.columns.right4.setContent(...metaColumn(meta, shown))
+      if (this.columns.right3.isOpen) this.columns.right3.setContent(...metaTreeColumn(meta, shown))
+    } else {
+      const state = this.selectedState()
+      if (this.columns.right4.isOpen) this.columns.right4.setContent(...repositoryColumn(state, snapshot))
+      if (this.columns.right3.isOpen) this.columns.right3.setContent(...treeColumn(state))
+    }
+    if (this.columns.left1.isOpen) this.columns.left1.setContent(...triageColumn(snapshot))
+    if (this.columns.left2.isOpen) this.columns.left2.setContent(...healthColumn(snapshot, this.healthSort))
   }
 
   private onSelect(key: string | null): void {
     this.selected = key
-    this.engine.focus(key)
+    this.engine.focus(key !== null && !isMetaKey(key) ? key : null)
     this.drawer.update(this.snapshot, key)
     this.paintColumns()
     this.writeHash()
@@ -222,9 +276,60 @@ export class App {
   }
 
   private writeHash(): void {
-    const view = this.board.currentView
-    const hash = `#${view}${this.selected === null ? '' : `/${this.selected}`}`
+    const hash = hashOf(this.board.currentView, this.selected)
     if (window.location.hash !== hash) history.replaceState(null, '', `${window.location.pathname}${window.location.search}${hash}`)
+  }
+
+  /** The palette's arrangement commands for what is selected: the keyboard's way to every drag (SPECS §5.5). */
+  private arrangeCommands(): Command[] {
+    const layout = this.snapshot.layout
+    const key = this.selected
+    if (key === null) return []
+    const commit = (next: Layout): void => this.configure({ layout: next })
+    const entries = this.board.entries()
+    if (isMetaKey(key)) {
+      const name = metaName(key)
+      const meta = layout.metarepos.find((each) => each.name === name)
+      if (meta === undefined) return []
+      return [
+        { id: 'meta-rename', title: `Rename ${name}`, group: 'Board', icon: 'pencil', run: () => this.board.rename(name) },
+        { id: 'meta-fold', title: meta.folded ? `Open ${name} into its cards` : `Fold ${name} into one card`, group: 'Board', icon: meta.folded ? 'chevron-down' : 'chevron-up', run: () => commit(fold(layout, name, !meta.folded)) },
+        {
+          id: 'meta-dissolve',
+          title: `Dissolve ${name}`,
+          hint: 'its repositories stand where it stood',
+          group: 'Board',
+          icon: 'ungroup',
+          run: () => {
+            this.board.select(null)
+            commit(dissolve(layout, entries, name))
+          },
+        },
+      ]
+    }
+    const repo = key.split('/')[1] ?? key
+    const host = metarepoOf(layout, key)
+    const out: Command[] = layout.metarepos
+      .filter((meta) => meta.name !== host?.name)
+      .map((meta) => ({ id: `join:${meta.name}`, title: `Put ${repo} in ${meta.name}`, hint: 'metarepo', group: 'Board' as const, icon: 'layers' as const, run: () => commit(join(layout, key, meta.name)) }))
+    if (host !== undefined) out.push({ id: 'leave', title: `Take ${repo} out of ${host.name}`, group: 'Board', icon: 'ungroup', run: () => commit(leave(layout, entries, key)) })
+    // A new metarepo from the selected repository and the one after it on the board.
+    const order = this.board.keys.filter((each) => !isMetaKey(each))
+    const neighbour = order[order.indexOf(key) + 1] ?? order[order.indexOf(key) - 1]
+    if (host === undefined && neighbour !== undefined) {
+      out.push({
+        id: 'group-next',
+        title: `Make a metarepo of ${repo} and ${neighbour.split('/')[1] ?? neighbour}`,
+        group: 'Board',
+        icon: 'layers',
+        run: () => {
+          const made = group(layout, entries, neighbour, key)
+          commit(made.layout)
+          if (made.name !== '') queueMicrotask(() => this.board.rename(made.name))
+        },
+      })
+    }
+    return out
   }
 
   /** Every command, for the palette, the shortcuts dialog and the keys. */
@@ -249,6 +354,8 @@ export class App {
       { id: 'find', title: 'Filter the cards', group: 'Board', keys: KEYS.find, icon: 'search', run: () => this.board.focusFind() },
       { id: 'next', title: 'Next card', group: 'Board', keys: KEYS.next, icon: 'chevron-down', run: () => this.board.move(1) },
       { id: 'previous', title: 'Previous card', group: 'Board', keys: KEYS.previous, icon: 'chevron-up', run: () => this.board.move(-1) },
+      { id: 'later', title: 'Move the selected card later', hint: 'your order', group: 'Board', keys: KEYS.later, icon: 'arrow-down', run: () => this.board.nudge(1) },
+      { id: 'earlier', title: 'Move the selected card earlier', hint: 'your order', group: 'Board', keys: KEYS.earlier, icon: 'arrow-up', run: () => this.board.nudge(-1) },
       {
         id: 'open',
         title: 'Open the selected repository on GitHub',
@@ -259,16 +366,25 @@ export class App {
           if (selected !== null) window.open(selected.repo.url, '_blank', 'noopener')
         },
       },
-      { id: 'refresh', title: 'Refresh now', hint: 'ask GitHub about every repository', group: 'Board', keys: KEYS.refresh, icon: 'refresh-cw', run: () => this.engine.refresh() },
+      { id: 'refresh', title: 'Refresh now', hint: 'ask GitHub about every repository', group: 'Board', keys: KEYS.refresh, icon: 'refresh-cw', run: () => this.refresh() },
+      ...this.arrangeCommands(),
       { id: 'palette', title: 'Command palette', group: 'App', keys: KEYS.palette, icon: 'command', run: () => this.openPalette() },
       { id: 'shortcuts', title: 'Keyboard shortcuts', group: 'App', keys: KEYS.shortcuts, icon: 'keyboard', run: () => openShortcuts(this.commands()) },
+      { id: 'settings', title: 'Settings', hint: 'owners, repositories, the board', group: 'App', keys: KEYS.settings, icon: 'settings', run: () => this.openSettings() },
       { id: 'theme', title: 'Theme', group: 'App', keys: KEYS.theme, icon: 'sun', state: this.theme.state, run: () => this.theme.cycle() },
       { id: 'about', title: 'About ght', group: 'App', icon: 'info', run: () => this.openAbout() },
     ]
   }
 
+  private openSettings(): void {
+    openSettings(this.snapshot, (patch) => this.configure(patch))
+  }
+
   private openPalette(): void {
     const items: PaletteItem[] = this.commands().map((command) => ({ ...command }))
+    for (const meta of this.snapshot.layout.metarepos) {
+      items.push({ title: meta.name, hint: 'go to the metarepo', icon: 'layers', run: () => this.board.select(`meta:${meta.name}`, true) })
+    }
     for (const state of [...this.snapshot.repos].sort((a, b) => (a.activity < b.activity ? 1 : -1))) {
       items.push({ title: state.repo.key, hint: 'go to the card', icon: state.repo.fork ? 'git-fork' : 'folder-git-2', run: () => this.board.select(state.repo.key, true) })
     }
@@ -300,7 +416,9 @@ export class App {
     const typing = isTypingTarget(event.target)
     const chord = event.metaKey || event.ctrlKey
     if (typing && !chord) return
-    if (event.key === 'Escape' && this.selected !== null && !this.drawer.isOpen) {
+    // Escape lets go of the selection — unless the drawer took it first
+    // (src/ui/Drawer.ts), which closes and keeps what the columns show.
+    if (event.key === 'Escape' && this.selected !== null) {
       this.board.select(null)
       return
     }
@@ -325,3 +443,5 @@ function mark(): SVGElement {
     "<circle cx='42' cy='46' r='5' fill='#17181a' stroke='#fe7ca1' stroke-width='4'/>"
   return svg
 }
+
+

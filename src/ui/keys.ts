@@ -26,7 +26,14 @@ function parse(keys: string): Parsed {
   return { mods: parts.slice(0, -1), key: parts[parts.length - 1] ?? '' }
 }
 
-/** Does this event match a binding such as `mod+p`, `?`, `\` or `1`. */
+/**
+ * Does this event match a binding such as `mod+p`, `shift+j`, `?`, `\` or `1`.
+ *
+ * A letter is two keys, with Shift and without — `j` walks the board and
+ * `shift+j` moves the card — so a bare letter does not answer under Shift. Any
+ * other character answers whether or not Shift typed it (`?` needs it on most
+ * keyboards).
+ */
 export function matchesKeys(event: KeyboardEvent, keys: string): boolean {
   const { mods, key } = parse(keys)
   if (mods.includes('mod')) {
@@ -38,6 +45,8 @@ export function matchesKeys(event: KeyboardEvent, keys: string): boolean {
     // the key rather than a shortcut.
     return false
   }
+  const letter = /^[a-z]$/i.test(key)
+  if (letter && mods.includes('shift') !== event.shiftKey) return false
   return pressed(event, key)
 }
 

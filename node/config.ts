@@ -15,17 +15,31 @@
  *     exclude:
  *       - js2264/old-thing
  *
- * Written once, with only your own login, the first time ght runs without one.
- * `XDG_CONFIG_HOME` moves it; `GHT_CONFIG` names the file itself. Step 2 adds
- * the board's arrangement and the metarepos to the same file (SPECS §11).
+ *     # The board, as you arranged it in the app (SPECS §5.5).
+ *     board:
+ *       idleMonths: 6
+ *       order: [meta:HiCverse, koszullab/metaTOR]
+ *       hidden: [js2264/old-thing]
+ *       metarepos:
+ *         - name: HiCverse
+ *           folded: false
+ *           repos: [js2264/HiCExperiment, js2264/HiContacts]
+ *
+ * Written once, with only your own login, the first time ght runs without one,
+ * and again whenever the app changes it — a drag, a metarepo, a repository put
+ * on or off the board, the settings. The app changes **its own keys in place**:
+ * a comment written in the file, and any key ght does not know, stay where
+ * they were. `XDG_CONFIG_HOME` moves it; `GHT_CONFIG` names the file itself.
  */
 
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { parse } from 'yaml'
+import { isMap, parse, parseDocument, stringify } from 'yaml'
+import type { Layout } from '../src/model'
 import type { Config } from '../src/engine/sync'
 import { parseRepoKey } from '../src/engine/sync'
+import { normalizeLayout } from '../src/layout'
 
 export function configPath(): string {
   if (process.env.GHT_CONFIG !== undefined && process.env.GHT_CONFIG !== '') return process.env.GHT_CONFIG
@@ -55,7 +69,24 @@ export function parseConfig(text: string): Config {
   }
 }
 
-export function configText(config: Config): string {
+/** The board section of a configuration's text, read as untrusted. */
+export function parseBoard(text: string): Layout {
+  let raw: unknown
+  try {
+    raw = parse(text)
+  } catch {
+    raw = null
+  }
+  const record = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {}
+  return normalizeLayout(record['board'])
+}
+
+/** The board as the file writes it: the order of its keys is the order a person reads them in. */
+function boardRecord(layout: Layout): Record<string, unknown> {
+  return { idleMonths: layout.idleMonths, order: layout.order, hidden: layout.hidden, metarepos: layout.metarepos.map((meta) => ({ name: meta.name, folded: meta.folded, repos: meta.repos })) }
+}
+
+export function configText(config: Config, layout?: Layout): string {
   const list = (items: string[]): string => (items.length === 0 ? ' []' : `\n${items.map((item) => `  - ${item}`).join('\n')}`)
   return [
     '# ght: which repositories to track. Read when ght starts.',
@@ -70,23 +101,77 @@ export function configText(config: Config): string {
     '# Repositories to leave out, by owner/name.',
     `exclude:${list(config.exclude)}`,
     '',
+    ...(layout === undefined
+      ? []
+      : [
+          '# The board, as arranged in the app: written by ght, and fine to edit.',
+          stringify({ board: boardRecord(layout) }).trimEnd(),
+          '',
+        ]),
   ].join('\n')
 }
 
 /** The configuration, written first with `defaults` when there is none. */
-export async function loadConfig(defaults: () => Config): Promise<{ config: Config; path: string; created: boolean }> {
+export async function loadConfig(defaults: () => Config): Promise<{ config: Config; layout: Layout; path: string; created: boolean }> {
   const path = configPath()
   try {
-    return { config: parseConfig(await readFile(path, 'utf8')), path, created: false }
+    const text = await readFile(path, 'utf8')
+    return { config: parseConfig(text), layout: parseBoard(text), path, created: false }
   } catch {
     const config = defaults()
+    const layout = normalizeLayout({})
     try {
       await mkdir(dirname(path), { recursive: true })
       await writeFile(path, configText(config), { flag: 'wx' })
-      return { config, path, created: true }
+      return { config, layout, path, created: true }
     } catch {
-      return { config, path, created: false }
+      return { config, layout, path, created: false }
     }
+  }
+}
+
+/**
+ * A configuration file's text with ght's keys set and everything else in it
+ * kept: the comments, the order, keys ght does not know. A file that is not a
+ * YAML map (empty, or broken, which ght read as no configuration at all) is
+ * written afresh.
+ */
+export function updateConfigText(text: string, config: Config, layout: Layout): string {
+  const doc = parseDocument(text)
+  if (doc.errors.length > 0 || !isMap(doc.contents)) return configText(config, layout)
+  doc.set('owners', config.owners)
+  doc.set('include', config.include)
+  doc.set('exclude', config.exclude)
+  doc.set('board', boardRecord(layout))
+  return doc.toString()
+}
+
+/**
+ * A writer that keeps only the last of a burst — a drag of five cards is five
+ * layouts in a second, and one file write — and writes through a temporary
+ * file, so a crash mid-write never leaves half a configuration.
+ */
+export function configWriter(path: string, delay = 400): (config: Config, layout: Layout) => void {
+  let timer: ReturnType<typeof setTimeout> | null = null
+  let pending: { config: Config; layout: Layout } | null = null
+  // One write at a time: a write still going when the next burst ends is waited for.
+  let writing: Promise<void> = Promise.resolve()
+  return (config, layout) => {
+    pending = { config: { ...config }, layout }
+    if (timer !== null) clearTimeout(timer)
+    timer = setTimeout(() => {
+      timer = null
+      const next = pending
+      pending = null
+      if (next === null) return
+      const temporary = `${path}.${process.pid}.tmp`
+      writing = writing
+        .then(() => mkdir(dirname(path), { recursive: true }))
+        .then(() => readFile(path, 'utf8').catch(() => ''))
+        .then((text) => writeFile(temporary, updateConfigText(text, next.config, next.layout)))
+        .then(() => rename(temporary, path))
+        .catch(() => {})
+    }, delay)
   }
 }
 

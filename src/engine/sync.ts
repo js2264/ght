@@ -20,8 +20,9 @@
  * right; the view rebuilds one card.
  */
 
-import type { Budget, Change, EngineStatus, Person, Queues, Repo, RepoState, Snapshot } from '../model'
-import { activityOf, emptyState, repoKey } from '../model'
+import type { Budget, Change, ConfigPatch, EngineStatus, Layout, Person, Queues, Repo, RepoState, Snapshot } from '../model'
+import { REPO_KEY, activityOf, emptyState, repoKey } from '../model'
+import { normalizeLayout } from '../layout'
 import { applyChange, emptySnapshot, type EngineClient } from './client'
 import { GitHub, GitHubError, type Resource } from './github'
 import { PULLS_QUERY, REFS_QUERY, graphBranches, graphPulls, restJobs, restPerson, restRepo, restRuns, restWorkflows, searchPull } from './map'
@@ -40,9 +41,13 @@ export interface Config {
 export interface EngineOptions {
   token: string
   config: Config
+  /** The board as the configuration file arranged it. */
+  layout?: Layout
   configPath?: string
   fetch?: typeof fetch
   log?(message: string): void
+  /** Keep a changed configuration: the host writes the file (node/start.ts). */
+  persist?(config: Config, layout: Layout): void
 }
 
 const SECOND = 1000
@@ -86,7 +91,46 @@ export class GitHubEngine implements EngineClient {
   constructor(private readonly options: EngineOptions) {
     this.github = new GitHub({ token: options.token, ...(options.fetch === undefined ? {} : { fetch: options.fetch }), onRate: (resource, budget) => this.onRate(resource, budget) })
     const empty = emptySnapshot('github')
-    this.state = { ...empty, status: { ...empty.status, configPath: options.configPath ?? '', owners: options.config.owners } }
+    this.state = {
+      ...empty,
+      status: { ...empty.status, configPath: options.configPath ?? '', owners: options.config.owners, include: options.config.include, exclude: options.config.exclude },
+      layout: normalizeLayout(options.layout ?? empty.layout),
+    }
+  }
+
+  /**
+   * Take a change of configuration from a page (SPECS §3.4): checked here,
+   * whatever the page checked, then sent to every page and handed to the host
+   * to write. New owners or lists mean a fresh discovery, now.
+   */
+  configure(patch: ConfigPatch): void {
+    const config = this.options.config
+    // What the page sends is checked as the file is (node/config.ts): an
+    // entry that is not well formed is dropped, the rest kept.
+    const list = (value: unknown, read: (item: string) => string | null): string[] | null =>
+      Array.isArray(value) ? [...new Set(value.map((item) => (typeof item === 'string' ? read(item) : null)).filter((item): item is string => item !== null))] : null
+    const owners = list(patch.owners, (item) => (/^[A-Za-z0-9][A-Za-z0-9-]*$/.test(item.trim()) ? item.trim() : null))
+    const include = list(patch.include, parseRepoKey)
+    const exclude = list(patch.exclude, parseRepoKey)
+    let rediscover = false
+    if (owners !== null && JSON.stringify(owners) !== JSON.stringify(config.owners)) {
+      config.owners = owners
+      rediscover = true
+    }
+    if (include !== null && JSON.stringify(include) !== JSON.stringify(config.include)) {
+      config.include = include
+      rediscover = true
+    }
+    if (exclude !== null && JSON.stringify(exclude) !== JSON.stringify(config.exclude)) {
+      config.exclude = exclude
+      rediscover = true
+    }
+    if (patch.layout !== undefined) this.publish({ type: 'layout', layout: normalizeLayout(patch.layout) })
+    if (rediscover) {
+      this.discoveredAt = 0
+      this.setStatus({ owners: config.owners.length > 0 ? config.owners : this.state.status.owners, include: config.include, exclude: config.exclude })
+    }
+    this.options.persist?.(config, this.state.layout)
   }
 
   start(): void {
@@ -221,7 +265,9 @@ export class GitHubEngine implements EngineClient {
     const due: Array<{ at: number; activity: string; key: string; part: Part }> = []
     for (const state of this.state.repos) {
       const key = state.repo.key
-      const tier = tierOf(state, now, key === this.focused)
+      // A repository the reader took off the board is still tracked — the
+      // drawer lists it, a click puts it back — but polled as cold.
+      const tier = this.state.layout.hidden.includes(key) && key !== this.focused ? 'cold' : tierOf(state, now, key === this.focused)
       for (const part of PARTS) {
         if (part === 'jobs' && !state.runs.some((run) => run.state === 'running')) continue
         if (state.repo.archived && part !== 'branches') continue
@@ -439,8 +485,10 @@ export class GitHubEngine implements EngineClient {
     if (!answer.changed && state.loaded.pulls && !this.stale.pulls.has(key)) return
     this.stale.pulls.delete(key)
     const [owner, name] = key.split('/')
-    const pulls = answer.data.length === 0 ? [] : graphPulls(await this.github.graphql<unknown>(PULLS_QUERY, { owner, name }), key)
-    this.update(key, (current) => ({ ...current, pulls, loaded: { ...current.loaded, pulls: true } }))
+    // Asked even when nothing is open: the list emptying is a pull request
+    // closing, and the closed ones are drawn too (SPECS §5.2).
+    const { open, closed } = graphPulls(await this.github.graphql<unknown>(PULLS_QUERY, { owner, name }), key)
+    this.update(key, (current) => ({ ...current, pulls: open, closed, loaded: { ...current.loaded, pulls: true } }))
   }
 
   private async runs(key: string): Promise<void> {
@@ -490,6 +538,7 @@ export class GitHubEngine implements EngineClient {
 
 /** `owner/name` of a GitHub URL or of an `owner/name` string; `null` for anything else. */
 export function parseRepoKey(text: string): string | null {
-  const match = /^(?:https:\/\/github\.com\/)?([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(text.trim())
-  return match === null ? null : repoKey(match[1] ?? '', match[2] ?? '')
+  const match = /^(?:https:\/\/github\.com\/)?([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(text.trim())
+  const key = match === null ? null : repoKey(match[1] ?? '', match[2] ?? '')
+  return key !== null && REPO_KEY.test(key) ? key : null
 }

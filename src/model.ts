@@ -99,6 +99,10 @@ export interface Pull {
   title: string
   url: string
   author: Person
+  /** Open, or one of the recently closed ones a card shows greyed (SPECS §5.2). */
+  state: 'open' | 'closed' | 'merged'
+  /** When it was closed or merged; `null` while open. */
+  closedAt: string | null
   draft: boolean
   createdAt: string
   updatedAt: string
@@ -153,8 +157,10 @@ export interface RepoState {
   repo: Repo
   /** Branches, most recently moved first, the default branch among them. */
   branches: Branch[]
-  /** Open pull requests, most recently updated first. Merged and closed ones are never fetched. */
+  /** Open pull requests, most recently updated first. */
   pulls: Pull[]
+  /** The few most recently closed or merged, newest first: drawn greyed unless *only open* (SPECS §5.2). */
+  closed: Pull[]
   workflows: Workflow[]
   /** The latest runs of every workflow, newest first. */
   runs: Run[]
@@ -202,6 +208,9 @@ export interface EngineStatus {
   me: Person | null
   /** The owners whose repositories are tracked, in the order the config names them. */
   owners: string[]
+  /** Repositories the configuration adds by name, and leaves out (SPECS §3.4). */
+  include: string[]
+  exclude: string[]
   lastSync: string | null
   rate: { core: Budget | null; graphql: Budget | null; search: Budget | null }
   /** Repositories being polled fast right now: running workflows, or the one selected. */
@@ -210,10 +219,50 @@ export interface EngineStatus {
   configPath: string
 }
 
+/**
+ * Related repositories gathered in one frame on the board (SPECS §5.5): one
+ * project's packages, an app and its documentation. A repository is in one
+ * metarepo at most. The name is its identity, in the configuration and in the
+ * board's order (`meta:<name>`).
+ */
+export interface Metarepo {
+  name: string
+  repos: string[]
+  /** Folded into one summary card rather than a frame of cards. */
+  folded: boolean
+}
+
+/**
+ * The board as the reader arranged it (SPECS §5.5), kept in the configuration
+ * file beside the owners, and the same in every view.
+ */
+export interface Layout {
+  /**
+   * The board's order: repository keys and `meta:<name>` entries. A repository
+   * named here is on the board whatever its age; one not named follows the
+   * default rule ({@link idleMonths}) and is placed after, by activity.
+   */
+  order: string[]
+  /** Repositories the reader took off the board. Still tracked, polled as cold. */
+  hidden: string[]
+  metarepos: Metarepo[]
+  /** A repository not placed by hand is on the board if it moved in this many months; 0 is always. */
+  idleMonths: number
+}
+
+/** What the page may change about the configuration (SPECS §3.4). */
+export interface ConfigPatch {
+  layout?: Layout
+  owners?: string[]
+  include?: string[]
+  exclude?: string[]
+}
+
 export interface Snapshot {
   status: EngineStatus
   repos: RepoState[]
   queues: Queues
+  layout: Layout
 }
 
 /** What changes, one message at a time, after the first snapshot. */
@@ -223,9 +272,19 @@ export type Change =
   | { type: 'drop'; key: string }
   | { type: 'queues'; queues: Queues }
   | { type: 'status'; status: EngineStatus }
+  | { type: 'layout'; layout: Layout }
+
+export const DEFAULT_LAYOUT: Layout = { order: [], hidden: [], metarepos: [], idleMonths: 6 }
 
 /** The person to draw when a source gives nobody. */
 export const NOBODY: Person = { login: null, name: 'unknown', avatar: null, url: null, bot: false }
+
+/**
+ * A well-formed `owner/name`: GitHub's owner (letters, digits, hyphens) and a
+ * repository name (and dots and underscores, but never `.` or `..`, which a
+ * URL would read as a path).
+ */
+export const REPO_KEY = /^[A-Za-z0-9][A-Za-z0-9-]*\/(?!\.{1,2}$)[A-Za-z0-9_.-]+$/
 
 /** `owner/name`. */
 export function repoKey(owner: string, name: string): string {
@@ -255,6 +314,7 @@ export function emptyState(repo: Repo): RepoState {
     repo,
     branches: [],
     pulls: [],
+    closed: [],
     workflows: [],
     runs: [],
     activity: repo.pushedAt,

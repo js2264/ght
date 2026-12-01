@@ -171,18 +171,29 @@ export function graphBranches(data: unknown, defaultBranch: string): { branches:
 
 // ---- pull requests ----------------------------------------------------------
 
+/**
+ * The open pull requests, and the few most recently closed or merged — which
+ * a card shows greyed under the open ones unless the top bar says *only open*
+ * (SPECS §5.2). Closing one changes the open list, which is what the REST
+ * poll watches, so the closed ones cost no poll of their own.
+ */
 export const PULLS_QUERY = /* GraphQL */ `
+  fragment PullFields on PullRequest {
+    number title url isDraft createdAt updatedAt additions deletions
+    headRefName baseRefName mergeable reviewDecision state closedAt
+    author { __typename login avatarUrl url }
+    comments { totalCount }
+    labels(first: 6) { nodes { name color } }
+    commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+  }
+
   query Pulls($owner: String!, $name: String!) {
     repository(owner: $owner, name: $name) {
       pullRequests(states: OPEN, first: 40, orderBy: { field: UPDATED_AT, direction: DESC }) {
-        nodes {
-          number title url isDraft createdAt updatedAt additions deletions
-          headRefName baseRefName mergeable reviewDecision
-          author { __typename login avatarUrl url }
-          comments { totalCount }
-          labels(first: 6) { nodes { name color } }
-          commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
-        }
+        nodes { ...PullFields }
+      }
+      recent: pullRequests(states: [CLOSED, MERGED], first: 6, orderBy: { field: UPDATED_AT, direction: DESC }) {
+        nodes { ...PullFields }
       }
     }
   }
@@ -202,33 +213,40 @@ function review(decision: string, draft: boolean): ReviewState {
   }
 }
 
-export function graphPulls(data: unknown, key: string): Pull[] {
-  const nodes = list(obj(obj(obj(data)['repository'])['pullRequests'])['nodes'])
-  return nodes.map((value) => {
-    const pull = obj(value)
-    const draft = pull['isDraft'] === true
-    const last = obj(list(obj(pull['commits'])['nodes'])[0])
-    const labels: Label[] = list(obj(pull['labels'])['nodes']).map((label) => ({ name: str(obj(label)['name']), color: str(obj(label)['color']) }))
-    return {
-      repo: key,
-      number: int(pull['number']),
-      title: str(pull['title']),
-      url: str(pull['url']),
-      author: graphPerson(pull['author']),
-      draft,
-      createdAt: str(pull['createdAt']),
-      updatedAt: str(pull['updatedAt']),
-      head: str(pull['headRefName']),
-      base: str(pull['baseRefName']),
-      review: review(str(pull['reviewDecision']), draft),
-      checks: rollupState(str(obj(obj(last['commit'])['statusCheckRollup'])['state']) || null),
-      mergeable: pull['mergeable'] === 'CONFLICTING' ? false : pull['mergeable'] === 'MERGEABLE' ? true : null,
-      additions: int(pull['additions']),
-      deletions: int(pull['deletions']),
-      comments: int(obj(pull['comments'])['totalCount']),
-      labels,
-    }
-  })
+/** The open pull requests and the recently closed ones, from one {@link PULLS_QUERY} answer. */
+export function graphPulls(data: unknown, key: string): { open: Pull[]; closed: Pull[] } {
+  const repository = obj(obj(data)['repository'])
+  const read = (field: string): Pull[] => list(obj(repository[field])['nodes']).map((value) => graphPull(value, key))
+  return { open: read('pullRequests'), closed: read('recent').filter((pull) => pull.state !== 'open') }
+}
+
+function graphPull(value: unknown, key: string): Pull {
+  const pull = obj(value)
+  const draft = pull['isDraft'] === true
+  const last = obj(list(obj(pull['commits'])['nodes'])[0])
+  const labels: Label[] = list(obj(pull['labels'])['nodes']).map((label) => ({ name: str(obj(label)['name']), color: str(obj(label)['color']) }))
+  const state = pull['state'] === 'MERGED' ? 'merged' : pull['state'] === 'CLOSED' ? 'closed' : 'open'
+  return {
+    repo: key,
+    number: int(pull['number']),
+    title: str(pull['title']),
+    url: str(pull['url']),
+    author: graphPerson(pull['author']),
+    state,
+    closedAt: str(pull['closedAt']) || null,
+    draft,
+    createdAt: str(pull['createdAt']),
+    updatedAt: str(pull['updatedAt']),
+    head: str(pull['headRefName']),
+    base: str(pull['baseRefName']),
+    review: review(str(pull['reviewDecision']), draft),
+    checks: rollupState(str(obj(obj(last['commit'])['statusCheckRollup'])['state']) || null),
+    mergeable: pull['mergeable'] === 'CONFLICTING' ? false : pull['mergeable'] === 'MERGEABLE' ? true : null,
+    additions: int(pull['additions']),
+    deletions: int(pull['deletions']),
+    comments: int(obj(pull['comments'])['totalCount']),
+    labels,
+  }
 }
 
 /** A pull request from a search result: what the queues carry (SPECS §5.2). Checks and reviews are not in a search answer. */
@@ -243,6 +261,8 @@ export function searchPull(value: unknown): Pull | null {
     title: str(item['title']),
     url: str(item['html_url']),
     author: restPerson(item['user']),
+    state: 'open',
+    closedAt: null,
     draft: item['draft'] === true,
     createdAt: str(item['created_at']),
     updatedAt: str(item['updated_at']),

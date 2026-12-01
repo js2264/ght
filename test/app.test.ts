@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { App } from '../src/app/App'
 import { fixClock } from '../src/clock'
 import { DemoEngine } from '../src/demo/engine'
@@ -13,15 +13,39 @@ function mount(): { app: App; engine: DemoEngine } {
   return { app, engine }
 }
 
-function press(key: string, code = ''): void {
-  window.dispatchEvent(new KeyboardEvent('keydown', { key, code, bubbles: true }))
+function press(key: string, code = '', shiftKey = false): void {
+  window.dispatchEvent(new KeyboardEvent('keydown', { key, code, shiftKey, bubbles: true, cancelable: true }))
 }
+
+function drag(type: string, target: Element): void {
+  target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 0, clientY: 0 }))
+}
+
+const card = (key: string): HTMLElement | null => document.querySelector<HTMLElement>(`.repo-card[data-key="${key}"]`)
+const columnTitle = (column: string): string | undefined => document.querySelector(`.${column} .column-card-title`)?.textContent?.trim()
 
 async function frame(): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 30))
 }
 
+/**
+ * The window's listeners, taken off after each test: every test mounts a new
+ * window, and an old one still listening would take a key first and cancel it
+ * for the one on screen.
+ */
+const listening: Array<[string, EventListenerOrEventListenerObject, boolean | AddEventListenerOptions | undefined]> = []
+const addListener = window.addEventListener.bind(window)
+window.addEventListener = ((type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => {
+  listening.push([type, listener, options])
+  addListener(type, listener, options)
+}) as typeof window.addEventListener
+
 describe('the window', () => {
+  afterEach(() => {
+    for (const [type, listener, options] of listening.splice(0)) window.removeEventListener(type, listener, options)
+    document.querySelectorAll('.modal-backdrop').forEach((node) => node.remove())
+  })
+
   beforeEach(() => {
     window.localStorage.clear()
     window.location.hash = ''
@@ -75,14 +99,166 @@ describe('the window', () => {
     expect(repository?.classList.contains('collapsed')).toBe(true)
   })
 
-  it('selects with j, and the Repository column follows', async () => {
+  it('selects with j, a metarepo first, and the Repository column follows', async () => {
     mount()
     press('j')
     await frame()
+    expect(document.querySelector('.meta-frame.is-selected')?.getAttribute('data-key')).toBe('meta:chromosomix')
+    expect(columnTitle('panel-right-4')).toBe('chromosomix')
+    expect(window.location.hash).toBe('#commits/meta:chromosomix')
+    press('j')
+    await frame()
     const selected = document.querySelector('.repo-card.is-selected')
-    expect(selected).not.toBeNull()
-    expect(document.querySelector('.panel-right-4 .column-card-title')?.textContent).toBe(selected?.getAttribute('data-key'))
-    expect(window.location.hash).toBe(`#commits/${selected?.getAttribute('data-key')}`)
+    expect(selected?.getAttribute('data-key')).toBe('js2264/chromosomix')
+    expect(columnTitle('panel-right-4')).toBe('js2264/chromosomix')
+    expect(window.location.hash).toBe('#commits/js2264/chromosomix')
+  })
+
+  it('puts a repository on the board or takes it off with a click in the drawer', async () => {
+    const { engine } = mount()
+    press('\\', 'Backslash')
+    const row = document.querySelector<HTMLElement>('.drawer-row[data-key="koszullab/metaTOR"]')
+    expect(row?.getAttribute('aria-checked')).toBe('true')
+    row?.click()
+    await frame()
+    expect(card('koszullab/metaTOR')).toBeNull()
+    expect(engine.snapshot().layout.hidden).toContain('koszullab/metaTOR')
+    expect(row?.classList.contains('is-off')).toBe(true)
+    row?.click()
+    await frame()
+    expect(card('koszullab/metaTOR')).not.toBeNull()
+    // An archived repository is off by the default rule; a click places it.
+    const archived = document.querySelector<HTMLElement>('.drawer-row[data-key="js2264/maraina_code"]')
+    expect(archived?.classList.contains('is-off')).toBe(true)
+    archived?.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true }))
+    await frame()
+    expect(card('js2264/maraina_code')).not.toBeNull()
+    expect(engine.snapshot().layout.order).toContain('js2264/maraina_code')
+  })
+
+  it('closes the drawer on Escape and keeps what the columns show; a second Escape lets go', async () => {
+    mount()
+    press('j')
+    press('j')
+    await frame()
+    press('\\', 'Backslash')
+    const drawer = document.querySelector('.drawer')
+    expect(drawer?.classList.contains('collapsed')).toBe(false)
+    press('Escape')
+    expect(drawer?.classList.contains('collapsed')).toBe(true)
+    expect(document.querySelector('.repo-card.is-selected')?.getAttribute('data-key')).toBe('js2264/chromosomix')
+    expect(columnTitle('panel-right-4')).toBe('js2264/chromosomix')
+    press('Escape')
+    expect(document.querySelector('.repo-card.is-selected')).toBeNull()
+  })
+
+  it('greys the recently closed pull requests, and leaves them out with only open', () => {
+    mount()
+    press('p')
+    expect(document.querySelectorAll('.pull-list.is-closed .pull-row.is-closed').length).toBeGreaterThan(0)
+    const toggle = document.querySelector<HTMLButtonElement>('[data-morph="toggle-open"]')
+    expect(toggle?.getAttribute('aria-pressed')).toBe('false')
+    toggle?.click()
+    expect(document.querySelectorAll('.pull-row.is-closed').length).toBe(0)
+    expect(document.querySelector('[data-morph="toggle-open"]')?.getAttribute('aria-pressed')).toBe('true')
+  })
+
+  it('turns the refresh mark on r and on its button', () => {
+    mount()
+    const button = document.querySelector<HTMLButtonElement>('.view-refresh')
+    expect(button?.classList.contains('is-spinning')).toBe(false)
+    press('r')
+    expect(button?.classList.contains('is-spinning')).toBe(true)
+  })
+
+  it('lists what needs you in Triage, and every repository on the board in Health', async () => {
+    mount()
+    press('1', 'Digit1')
+    expect(document.querySelectorAll('.panel-left-1 .triage-section').length).toBeGreaterThan(1)
+    press('2', 'Digit2')
+    const rows = [...document.querySelectorAll<HTMLElement>('.panel-left-2 .health-row')]
+    expect(rows.length).toBeGreaterThan(10)
+    expect(rows.some((row) => row.dataset['pick'] === 'js2264/maraina_code')).toBe(false)
+    rows[0]?.click()
+    await frame()
+    expect(window.location.hash).toBe(`#commits/${rows[0]?.dataset['pick']}`)
+    document.querySelector<HTMLButtonElement>('[data-health-sort="name"]')?.click()
+    const names = [...document.querySelectorAll('.panel-left-2 .health-name')].map((node) => (node.textContent ?? '').toLowerCase())
+    expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' })))
+    expect(window.localStorage.getItem('ght:health:sort')).toBe('name')
+  })
+
+  it('shows a metarepo’s summary and merged timeline when it is selected, and folds it', async () => {
+    const { engine } = mount()
+    press('3', 'Digit3')
+    document.querySelector<HTMLElement>('.meta-frame[data-key="meta:chromosomix"] .meta-head')?.click()
+    expect(window.location.hash).toBe('#commits/meta:chromosomix')
+    expect(columnTitle('panel-right-4')).toBe('chromosomix')
+    const picks = new Set([...document.querySelectorAll<HTMLElement>('.panel-right-3 .timeline-row')].map((row) => row.dataset['pick']))
+    expect(picks).toEqual(new Set(['js2264/chromosomix', 'js2264/chromokit']))
+    document.querySelector<HTMLButtonElement>('.meta-frame[data-key="meta:chromosomix"] .meta-fold')?.click()
+    await frame()
+    expect(document.querySelector('.meta-card[data-key="meta:chromosomix"]')).not.toBeNull()
+    expect(card('js2264/chromokit')).toBeNull()
+    expect(engine.snapshot().layout.metarepos.find((meta) => meta.name === 'chromosomix')?.folded).toBe(true)
+  })
+
+  it('moves the selected card later with Shift+J, in the one order every view shares', async () => {
+    const { engine } = mount()
+    card('koszullab/metaTOR')?.click()
+    press('J', 'KeyJ', true)
+    await frame()
+    const order = engine.snapshot().layout.order
+    expect(order.indexOf('koszullab/metaTOR')).toBe(order.indexOf('meta:HiCverse') + 1)
+    press('a')
+    const keys = [...document.querySelectorAll('.board > [data-key]')].map((node) => node.getAttribute('data-key'))
+    expect(keys.indexOf('koszullab/metaTOR')).toBeGreaterThan(keys.indexOf('meta:HiCverse'))
+  })
+
+  it('makes a metarepo of a card dropped on another, and offers its name for editing', async () => {
+    const { engine } = mount()
+    const source = card('koszullab/instaGRAAL')
+    const target = card('koszullab/chromosight')
+    expect(source).not.toBeNull()
+    expect(target).not.toBeNull()
+    drag('dragstart', source!.querySelector('.card-grip')!)
+    drag('dragover', target!.querySelector('.card-body')!)
+    expect(target!.classList.contains('drop-into')).toBe(true)
+    drag('drop', target!)
+    await frame()
+    const made = engine.snapshot().layout.metarepos.find((meta) => meta.repos.includes('koszullab/instaGRAAL'))
+    expect(made?.repos).toEqual(['koszullab/chromosight', 'koszullab/instaGRAAL'])
+    const input = document.querySelector<HTMLInputElement>('.meta-rename-input')
+    expect(input?.value).toBe(made?.name)
+    input!.value = 'scaffolding'
+    input!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await frame()
+    expect(engine.snapshot().layout.metarepos.some((meta) => meta.name === 'scaffolding')).toBe(true)
+    expect(document.querySelector('.meta-frame[data-key="meta:scaffolding"] .repo-card[data-key="koszullab/instaGRAAL"]')).not.toBeNull()
+  })
+
+  it('names a metarepo in the address whatever its name, and lands on it again', async () => {
+    const { engine } = mount()
+    const layout = engine.snapshot().layout
+    const name = '50% Hi-C / R'
+    engine.configure({ layout: { ...layout, metarepos: layout.metarepos.map((meta) => (meta.name === 'HiCverse' ? { ...meta, name } : meta)), order: layout.order.map((key) => (key === 'meta:HiCverse' ? `meta:${name}` : key)) } })
+    await frame()
+    document.querySelector<HTMLElement>(`.meta-card[data-meta="${name}"]`)?.click()
+    const hash = '#commits/meta:50%25%20Hi-C%20/%20R'
+    expect(window.location.hash).toBe(hash)
+    press('Escape')
+    expect(document.querySelector('.meta-card.is-selected')).toBeNull()
+    window.location.hash = hash
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+    await frame()
+    expect(document.querySelector('.meta-card.is-selected')?.getAttribute('data-meta')).toBe(name)
+  })
+
+  it('opens the settings on the comma, the lists fixed in the demo', () => {
+    mount()
+    press(',')
+    expect(document.querySelector('.settings')).not.toBeNull()
+    expect(document.querySelector<HTMLTextAreaElement>('.settings textarea')?.disabled).toBe(true)
   })
 
   it('opens the palette on the chord and the shortcuts on ?', () => {
@@ -97,9 +273,9 @@ describe('the window', () => {
 
   it('gives every card a link to its repository on GitHub, opening a new tab', () => {
     mount()
-    for (const card of document.querySelectorAll('.repo-card[data-key]')) {
-      const name = card.querySelector<HTMLAnchorElement>('.card-name')
-      expect(name?.href).toBe(`https://github.com/${card.getAttribute('data-key')}`)
+    for (const node of document.querySelectorAll('.repo-card[data-key]:not(.meta-card)')) {
+      const name = node.querySelector<HTMLAnchorElement>('.card-name')
+      expect(name?.href).toBe(`https://github.com/${node.getAttribute('data-key')}`)
       expect(name?.target).toBe('_blank')
       expect(name?.rel).toContain('noopener')
     }
