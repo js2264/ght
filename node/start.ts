@@ -14,6 +14,7 @@ import { GitHubEngine, type Config } from '../src/engine/sync'
 import { join } from 'node:path'
 import { configText, configWriter, loadConfig, ownersOverride } from './config'
 import { GitHistory, cacheDir } from './history'
+import { GhForwarder } from './hooks'
 import { readToken } from './token'
 import { writeFile } from 'node:fs/promises'
 
@@ -50,7 +51,9 @@ export class Supervisor implements EngineClient {
       // The history-only clones live in ght's cache (SPECS §3.6): a cache a
       // system may empty, which costs a clone again and nothing else.
       const history = new GitHistory({ dir: join(cacheDir(), 'history'), token: token.token, log: this.log })
-      const engine = new GitHubEngine({ token: token.token, config: effective, layout, configPath: path, log: this.log, persist, history })
+      // Webhooks, where the configuration asks for them (SPECS §3.7): through gh, with ght's token.
+      const hooks = new GhForwarder({ token: token.token, log: this.log })
+      const engine = new GitHubEngine({ token: token.token, config: effective, layout, configPath: path, log: this.log, persist, history, hooks })
       this.inner = engine
       engine.subscribe((change) => {
         // A configuration written fresh names nobody: once GitHub has said who

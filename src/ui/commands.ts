@@ -42,6 +42,9 @@ export const KEYS = {
   earlier: 'shift+k',
   open: 'o',
   settings: ',',
+  /** The status bar's two panels (SPECS §6.3): `n` for notifications, `f` for the feed. */
+  inbox: 'n',
+  feed: 'f',
 } as const
 
 export type KeyName = keyof typeof KEYS

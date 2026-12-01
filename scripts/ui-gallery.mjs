@@ -191,7 +191,37 @@ const STEPS = [
       await page.locator('.status-connection').hover()
     },
   },
+  {
+    name: 'inbox',
+    hash: 'pulls',
+    async act(page) {
+      await page.keyboard.press('n')
+    },
+  },
+  {
+    name: 'activity',
+    hash: 'commits/js2264/chromosomix',
+    async act(page) {
+      await page.keyboard.press('f')
+      await page.mouse.move(700, 300)
+    },
+  },
+  {
+    name: 'status-instant',
+    hash: 'actions',
+    async act(page) {
+      await page.locator('.status-instant').hover()
+    },
+  },
   { name: 'narrow', hash: 'pulls', viewport: { width: 1024, height: 760 } },
+  {
+    name: 'narrow-inbox',
+    hash: 'pulls',
+    viewport: { width: 720, height: 760 },
+    async act(page) {
+      await page.keyboard.press('n')
+    },
+  },
 ]
 
 const problems = []

@@ -12,17 +12,30 @@ import { resolveInside } from '../electron/protocol'
 describe('the configuration file', () => {
   it('keeps what is well formed and drops the rest', () => {
     const config = parseConfig('owners:\n  - js2264\n  - "bad owner!"\ninclude:\n  - https://github.com/Bioconductor/Contributions\n  - nonsense\nexclude: oops\n')
-    expect(config).toEqual({ owners: ['js2264'], include: ['Bioconductor/Contributions'], exclude: [] })
-    expect(parseConfig(':::not yaml')).toEqual({ owners: [], include: [], exclude: [] })
+    expect(config).toEqual({ owners: ['js2264'], include: ['Bioconductor/Contributions'], exclude: [], webhooks: 0 })
+    expect(parseConfig(':::not yaml')).toEqual({ owners: [], include: [], exclude: [], webhooks: 0 })
   })
 
   it('writes what it reads back', () => {
-    const config = { owners: ['js2264', 'koszullab'], include: ['open2c/cooler'], exclude: [] }
+    const config = { owners: ['js2264', 'koszullab'], include: ['open2c/cooler'], exclude: [], webhooks: 6 }
     expect(parseConfig(configText(config))).toEqual(config)
   })
 
+  it('forwards the webhooks of as many repositories as it says, within what ght allows', () => {
+    expect(parseConfig('webhooks: 8\n').webhooks).toBe(8)
+    expect(parseConfig('webhooks: 400\n').webhooks).toBe(20)
+    expect(parseConfig('webhooks: -3\n').webhooks).toBe(0)
+    expect(parseConfig('webhooks: lots\n').webhooks).toBe(0)
+    expect(parseConfig('webhooks: 2.5\n').webhooks).toBe(0)
+    // A file that never mentioned it is left without it until it is asked for.
+    const before = 'owners: [js2264]\n'
+    expect(updateConfigText(before, { owners: ['js2264'], include: [], exclude: [], webhooks: 0 }, DEFAULT_LAYOUT)).not.toContain('webhooks')
+    expect(parseConfig(updateConfigText(before, { owners: ['js2264'], include: [], exclude: [], webhooks: 5 }, DEFAULT_LAYOUT)).webhooks).toBe(5)
+    expect(parseConfig(updateConfigText('webhooks: 5\n', { owners: ['js2264'], include: [], exclude: [], webhooks: 0 }, DEFAULT_LAYOUT)).webhooks).toBe(0)
+  })
+
   it('keeps the board beside the owners, and reads back what it writes', () => {
-    const config = { owners: ['js2264'], include: [], exclude: [] }
+    const config = { owners: ['js2264'], include: [], exclude: [], webhooks: 0 }
     const layout: Layout = { ...DEFAULT_LAYOUT, order: ['meta:HiCverse', 'koszullab/metaTOR'], hidden: ['js2264/old'], metarepos: [{ name: 'HiCverse', repos: ['js2264/HiContacts', 'js2264/HiCool'], folded: true }], idleMonths: 3, maskedBranches: ['gh-pages', 'RELEASE_*'], maskBotBranches: false, branches: { 'js2264/HiContacts': { shown: ['RELEASE_3_22'], hidden: ['js/old'] } } }
     const text = configText(config, layout)
     expect(parseConfig(text)).toEqual(config)

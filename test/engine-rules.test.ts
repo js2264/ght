@@ -18,6 +18,7 @@ const repo: Repo = {
   pushedAt: '2026-12-01T10:00:00Z',
   language: 'TypeScript',
   stars: 0,
+  admin: true,
 }
 
 function run(state: Run['state']): Run {

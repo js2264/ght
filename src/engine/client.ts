@@ -14,7 +14,7 @@
  * every change it sends after.
  */
 
-import type { Change, ConfigPatch, EngineStatus, Queues, RepoState, Snapshot } from '../model'
+import type { Change, ConfigPatch, EngineStatus, Hooks, Inbox, Queues, RepoState, Snapshot } from '../model'
 import { DEFAULT_LAYOUT } from '../model'
 
 export interface EngineClient {
@@ -39,6 +39,11 @@ export interface EngineClient {
 
 export const EMPTY_QUEUES: Queues = { review: [], elsewhere: [], loaded: false }
 
+export const EMPTY_INBOX: Inbox = { notices: [], more: false, loaded: false, problem: null }
+
+/** Webhooks as an engine that forwards none says them: off, until the configuration asks (SPECS §3.7). */
+export const NO_HOOKS: Hooks = { state: 'off', message: 'Not asked for: every change is heard at the next poll.', limit: 0, repos: [] }
+
 export function emptyStatus(source: 'github' | 'demo'): EngineStatus {
   return {
     source,
@@ -52,11 +57,12 @@ export function emptyStatus(source: 'github' | 'demo'): EngineStatus {
     rate: { core: null, graphql: null, search: null },
     hot: 0,
     configPath: '',
+    hooks: NO_HOOKS,
   }
 }
 
 export function emptySnapshot(source: 'github' | 'demo'): Snapshot {
-  return { status: emptyStatus(source), repos: [], queues: EMPTY_QUEUES, layout: DEFAULT_LAYOUT, graph: null }
+  return { status: emptyStatus(source), repos: [], queues: EMPTY_QUEUES, layout: DEFAULT_LAYOUT, graph: null, inbox: EMPTY_INBOX }
 }
 
 /**
@@ -79,6 +85,8 @@ export function applyChange(snapshot: Snapshot, change: Change): Snapshot {
       return { ...snapshot, layout: change.layout }
     case 'graph':
       return { ...snapshot, graph: change.graph }
+    case 'inbox':
+      return { ...snapshot, inbox: change.inbox }
     case 'drop':
       return { ...snapshot, repos: snapshot.repos.filter((state) => state.repo.key !== change.key) }
     case 'repo':

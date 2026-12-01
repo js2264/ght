@@ -55,6 +55,19 @@ protects is the configuration file and the address bar's `#view/owner/name`.
   branch whose newest commit a bot made are left out of Tree by default; one click on a branch's
   chip draws or hides it, kept per repository in `config.yml`; the patterns are edited in
   Settings. Hidden branches cost nothing: only the drawn ones' commits are read.
+- **The inbox** (SPECS §3.2, §6.3): your unread notifications in the status bar, and on `n` a
+  panel of them, newest first — each where GitHub shows it, at its latest comment, with why you were
+  told, a review asked of you in the accent; read with one conditional request no more often than
+  GitHub's `X-Poll-Interval` asks. A token GitHub shows no notifications to says so, and costs
+  nothing else.
+- **The activity feed** (SPECS §6.3): the newest thing that happened on the board as a ticker in
+  the status bar, and on `f` the last seven days under their days — pushes with their checks, pull
+  requests opened, merged and closed, workflows that failed or pass again, releases, versions
+  published — read off what the engine already holds, so it costs no request.
+- **Instant updates through webhooks** (SPECS §3.7): for the repositories you administer, gh's
+  webhook extension (`gh webhook forward`) brings their events as they happen, and each one makes
+  the poll of what it moved come at once. Off until `webhooks:` in `config.yml`, or **Settings** →
+  *instant updates*, says how many repositories; the status bar's *instant* says which are live.
 - **The demo** on recorded data, moving, for the site and the previews (SPECS §2.2).
 - **The desktop app** (SPECS §9.1): Electron 43.7.9, the engine in the main process, a sandboxed
   window on its own `app://` scheme; macOS `.dmg` and `.zip` for Apple silicon and Intel.

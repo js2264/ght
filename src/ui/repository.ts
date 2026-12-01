@@ -24,7 +24,7 @@ import { health } from './board/filters'
 
 const DAY = 24 * 60 * 60 * 1000
 
-const REGISTRY_NAMES: Record<PackageInfo['registry'], string> = { pypi: 'PyPI', bioconductor: 'Bioconductor', bioconda: 'bioconda' }
+export const REGISTRY_NAMES: Record<PackageInfo['registry'], string> = { pypi: 'PyPI', bioconductor: 'Bioconductor', bioconda: 'bioconda' }
 
 /** A Bioconductor build, as a ring: a build is a job like any other. */
 export const BUILD_STATE: Record<BuildState, JobState> = { ok: 'done', warnings: 'stale', error: 'failed', timeout: 'failed', unknown: 'never' }

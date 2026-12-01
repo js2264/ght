@@ -52,6 +52,8 @@ export interface Answer<T> {
   changed: boolean
   /** The `rel="next"` page, for the lists discovery walks. */
   next: string | null
+  /** How long GitHub asks to be left before the same URL is asked again, in seconds (`X-Poll-Interval`: the inbox's). */
+  poll: number | null
 }
 
 interface Cached {
@@ -124,9 +126,11 @@ export class GitHub {
     const url = path.startsWith('http') ? path : `${API}${path}`
     const held = this.cache.get(url)
     const response = await this.send(url, { headers: this.headers(held === undefined ? {} : { 'if-none-match': held.etag }) })
+    const interval = Number(response.headers.get('x-poll-interval'))
+    const poll = Number.isFinite(interval) && interval > 0 ? interval : null
     if (response.status === 304 && held !== undefined) {
       this.counts.unchanged += 1
-      return { data: held.data as T, changed: false, next: held.next }
+      return { data: held.data as T, changed: false, next: held.next, poll }
     }
     if (!response.ok) throw new GitHubError(`${response.status} ${await reason(response)} (${path})`, response.status)
     this.counts.full += 1
@@ -134,7 +138,7 @@ export class GitHub {
     const next = nextLink(response.headers.get('link'))
     const etag = response.headers.get('etag')
     if (etag !== null) this.cache.set(url, { etag, data, next })
-    return { data, changed: true, next }
+    return { data, changed: true, next, poll }
   }
 
   /** Every page of a list, following `rel="next"`; `changed` if any page changed. */
@@ -148,7 +152,7 @@ export class GitHub {
       changed ||= answer.changed
       next = answer.next
     }
-    return { data: out, changed, next: null }
+    return { data: out, changed, next: null, poll: null }
   }
 
   /** One GraphQL query. Errors in the answer are thrown, with GitHub's own words. */

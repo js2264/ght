@@ -8,7 +8,7 @@ const DAY = 24 * 60 * 60 * 1000
 function repo(key: string, daysAgo: number, extra: Partial<Repo> = {}): RepoState {
   const [owner, name] = key.split('/') as [string, string]
   const pushedAt = new Date(NOW - daysAgo * DAY).toISOString()
-  return emptyState({ key, owner, name, url: `https://github.com/${key}`, description: '', private: false, fork: false, parent: null, archived: false, defaultBranch: 'main', pushedAt, language: null, stars: 0, ...extra })
+  return emptyState({ key, owner, name, url: `https://github.com/${key}`, description: '', private: false, fork: false, parent: null, archived: false, defaultBranch: 'main', pushedAt, language: null, stars: 0, admin: false, ...extra })
 }
 
 const REPOS = [repo('o/a', 1), repo('o/b', 2), repo('o/c', 3), repo('o/d', 4), repo('o/old', 400), repo('o/attic', 1, { archived: true })]

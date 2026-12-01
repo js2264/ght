@@ -338,6 +338,78 @@ describe('the window', () => {
     expect(keys).toEqual(expect.arrayContaining(['c', 'p', 'a', '\\', '1', '2', '3', '4']))
   })
 
+  it('opens the inbox on n, picks a repository from it, and Escape puts it down before it lets go of anything', async () => {
+    const { engine } = mount()
+    press('j')
+    await frame()
+    const selected = window.location.hash
+    expect(selected).not.toBe('')
+    press('n')
+    await frame()
+    const sheet = document.querySelector<HTMLElement>('.status-sheet.is-inbox')
+    expect(sheet).not.toBeNull()
+    expect(document.activeElement).toBe(sheet)
+    expect(document.querySelector('.status-inbox')?.getAttribute('aria-expanded')).toBe('true')
+    const rows = document.querySelectorAll('.inbox-row')
+    expect(rows.length).toBe(engine.snapshot().inbox.notices.length)
+    // A review asked of you says so, in its words.
+    expect(document.querySelector('.inbox-row.is-review .sheet-reason')?.textContent).toBe('review requested')
+    // Every title goes to GitHub; a repository ght tracks is a button that selects it.
+    for (const anchor of document.querySelectorAll<HTMLAnchorElement>('.inbox-row .sheet-link')) expect(anchor.href).toMatch(/^https:\/\/github\.com\//)
+    const pick = document.querySelector<HTMLElement>('.inbox-row .sheet-repo[data-pick]')
+    pick?.click()
+    await frame()
+    expect(window.location.hash).toBe(`#commits/${pick?.dataset['pick']}`)
+    expect(document.querySelector('.status-sheet')).not.toBeNull()
+    press('Escape')
+    await frame()
+    expect(document.querySelector('.status-sheet')).toBeNull()
+    expect(window.location.hash).toBe(`#commits/${pick?.dataset['pick']}`)
+    press('Escape')
+    await frame()
+    expect(window.location.hash).toBe('#commits')
+  })
+
+  it('opens the activity feed on f, the newest first under its day, and closes it on a click elsewhere', async () => {
+    mount()
+    const ticker = document.querySelector('.status-ticker-text')?.textContent ?? ''
+    expect(ticker).not.toBe('')
+    press('f')
+    await frame()
+    expect(document.querySelector('.status-sheet.is-feed')).not.toBeNull()
+    expect(document.querySelector('.sheet-day-head')?.textContent).toBe('today')
+    const rows = [...document.querySelectorAll<HTMLElement>('.feed-row')]
+    expect(rows.length).toBeGreaterThan(10)
+    const times = rows.map((row) => row.querySelector('time')?.getAttribute('datetime') ?? '')
+    expect(times).toEqual([...times].sort().reverse())
+    // A push carries its newest commit's checks, as a commit row of a card does.
+    expect(document.querySelector('.feed-row.is-push .feed-ring')).not.toBeNull()
+    // The other panel replaces it; the same key again closes it.
+    press('n')
+    await frame()
+    expect(document.querySelector('.status-sheet.is-feed')).toBeNull()
+    expect(document.querySelector('.status-sheet.is-inbox')).not.toBeNull()
+    press('n')
+    await frame()
+    expect(document.querySelector('.status-sheet')).toBeNull()
+    press('f')
+    await frame()
+    document.querySelector('.board')?.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+    await frame()
+    expect(document.querySelector('.status-sheet')).toBeNull()
+  })
+
+  it('says which repositories’ webhooks are forwarded, and lists the panels among the commands', async () => {
+    mount()
+    expect(document.querySelector('.status-instant .status-value')?.textContent).toMatch(/^\d+\/\d+$/)
+    expect([...document.querySelectorAll('.status-instant .hook-repo')].map((node) => node.textContent)).toContain('js2264/chromosomix')
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, metaKey: true, bubbles: true, cancelable: true }))
+    await frame()
+    const titles = [...document.querySelectorAll('.palette-row .palette-title')].map((node) => node.textContent ?? '')
+    expect(titles).toContain('Inbox')
+    expect(titles).toContain('Activity')
+  })
+
   it('gives every card a link to its repository on GitHub, opening a new tab', () => {
     mount()
     for (const node of document.querySelectorAll('.repo-card[data-key]:not(.meta-card)')) {
