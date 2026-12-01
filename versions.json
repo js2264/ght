@@ -1,6 +1,13 @@
 {
-  "latest": "64d9670",
+  "latest": "296ca19",
   "versions": [
+    {
+      "commit": "296ca19",
+      "version": "0.1.0",
+      "date": "2026-12-01T20:55:38+01:00",
+      "subject": "Step 3: the history in Tree, everything about a repository in Repository (#3)",
+      "tag": ""
+    },
     {
       "commit": "64d9670",
       "version": "0.1.0",
@@ -16,13 +23,5 @@
       "tag": ""
     }
   ],
-  "pulls": [
-    {
-      "number": 3,
-      "commit": "115ffe9",
-      "title": "Step 3: the history in Tree, everything about a repository in Repository",
-      "branch": "js/zen-bell-55rth9-step3",
-      "date": "2026-12-01T19:49:44Z"
-    }
-  ]
+  "pulls": []
 }
