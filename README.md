@@ -1,1 +1,93 @@
 # ght
+
+**A tracker for the GitHub repositories you maintain.** One card per repository, three views of the
+same cards — **commits**, **pull requests**, **Actions** — kept current as things happen, and a
+link from every name on screen to where it is on GitHub.
+
+- **Live, and nearly free.** Every poll is a conditional request: an unchanged answer costs nothing
+  against GitHub's budget, so a running workflow is watched every ten seconds and a repository
+  nobody touched since 2019 every half hour.
+- **Your `gh` login.** ght asks `gh auth token` for the token it reads with; it never asks for one
+  and never stores one.
+- **chromosomix's window.** The board in the middle, two columns on each side (`1` `2` `3` `4`), a
+  drawer of every repository by owner (`\`), a status bar — and chromokit's look.
+
+The demo, on recorded data, is at <https://js2264.github.io/ght/>.
+
+## Run it
+
+**The desktop app (macOS).** Download the `.dmg` from the
+[latest release](https://github.com/js2264/ght/releases), drag ght to Applications, and open it
+with a right-click and **Open** the first time: it is signed ad hoc, not by an Apple developer ID.
+It needs [`gh`](https://cli.github.com), signed in:
+
+```bash
+brew install gh
+```
+
+```bash
+gh auth login
+```
+
+**In a browser**, from a clone:
+
+```bash
+npm ci
+```
+
+```bash
+npm run build:server && node bin/ght.mjs serve --open
+```
+
+**The desktop app from a clone:**
+
+```bash
+npm ci && npm run start:desktop
+```
+
+## Which repositories
+
+`~/.config/ght/config.yml`, written the first time ght runs with your login alone. Add the
+organisations you maintain repositories in:
+
+```yaml
+owners:
+  - js2264
+  - koszullab
+include:        # more repositories, from owners not tracked whole
+  - Bioconductor/Contributions
+exclude:        # repositories left out
+  - js2264/old-thing
+```
+
+Then press `r`, or open ght again.
+
+## Keys
+
+`c` `p` `a` the three views · `\` the drawer · `1` `2` `3` `4` the columns · `j` `k` the next and
+previous card · `o` open it on GitHub · `/` filter · `r` refresh · `t` theme · `⌘K` everything ·
+`?` the keys.
+
+## Developing
+
+```bash
+npm ci                 # ELECTRON_SKIP_BINARY_DOWNLOAD=1 to skip Electron's binary
+npm run dev            # the page on the demo, at http://localhost:5173
+npm test               # the suite
+npm run typecheck
+npm run gallery        # screenshots of every view and panel, light and dark, against npm run dev
+```
+
+`GHT_API=http://127.0.0.1:7337 npm run dev` drives the dev page off a running `ght serve` instead of
+the demo. SPECS.md is the contract, CLAUDE.md the working rules, docs/deploy.md how the site, its
+previews and the releases are published.
+
+## Versions
+
+Every push to `main` is published on Pages and kept at `v/<commit>/`; every pull request is
+previewed at `pr/<number>/`; About → *Run build* offers them all. A release is `npm version minor`
+and `git push --follow-tags`, which builds the macOS app and attaches it to a draft release.
+
+---
+
+Copyright © 2026 Jacques Serizay. All rights reserved.

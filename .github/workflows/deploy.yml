@@ -1,0 +1,165 @@
+name: Deploy to GitHub Pages
+
+# The site is the app on recorded data (SPECS §2.2), a static bundle with no
+# backend: publishing it is "build and upload the directory". What is published
+# is two things, as in chromosomix (docs/deploy.md):
+#
+#   <base>                the newest build of main
+#   <base>v/<commit>/     a copy of it, beside the copies earlier pushes left
+#   <base>v/<tag>/        a release, by its tag: a redirect kept for ever
+#   <base>pr/<number>/    the preview of an open pull request (preview.yml)
+#   <base>versions.json   what is published, newest first
+#
+# About → Run build offers every one of them.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+# A newer push may wait, never cancel a deployment that has started: a
+# half-published site is worse than a stale one. One group with preview.yml,
+# so the archive branch has one writer at a time.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  ARCHIVE_BRANCH: pages-archive
+  ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+
+      # Vite writes asset URLs at build time. A project site lives under
+      # /<repo>/; a custom domain at the root. BASE_PATH overrides.
+      - name: Resolve base path
+        id: base
+        run: |
+          override='${{ vars.BASE_PATH }}'
+          repo='${{ github.event.repository.name }}'
+          if [ -n "$override" ]; then
+            base="$override"
+          elif [ -f public/CNAME ] || [ "${repo%.github.io}" != "$repo" ]; then
+            base='/'
+          else
+            base="/$repo/"
+          fi
+          echo "path=$base" >> "$GITHUB_OUTPUT"
+
+      # `git rev-parse --short`, the spelling vite.config.ts stamps the bundle
+      # with: the directory name and the build's own idea of itself must agree,
+      # or the picker cannot find the build it is running.
+      - name: Resolve this commit
+        id: commit
+        run: echo "short=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - run: npm ci
+
+      - run: npm run build
+        env:
+          BASE_PATH: ${{ steps.base.outputs.path }}
+
+      - name: Build this commit's archived copy
+        run: npm run build:pinned
+        env:
+          PINNED_BASE: ${{ steps.base.outputs.path }}v/${{ steps.commit.outputs.short }}/
+
+      - name: Fetch the archive of past builds
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          remote="https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
+          if git ls-remote --exit-code --heads "$remote" "$ARCHIVE_BRANCH" >/dev/null 2>&1; then
+            git clone --quiet --depth 1 --branch "$ARCHIVE_BRANCH" "$remote" archive
+          else
+            echo "No $ARCHIVE_BRANCH branch yet — starting one."
+            mkdir archive
+            git -C archive init --quiet --initial-branch "$ARCHIVE_BRANCH"
+            git -C archive remote add origin "$remote"
+          fi
+
+      # Previews belong to open pull requests. preview.yml removes one when its
+      # pull request closes, but that removal is event-shaped and can be evicted
+      # from the `pages` queue by a deploy merging fires at the same instant —
+      # so every deploy asks again, and drops the previews of closed pull
+      # requests. One the API will not answer for is left alone.
+      - name: Drop the previews of pull requests that have closed
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          [ -f archive/versions.json ] || exit 0
+          numbers=$(node -e '
+            const manifest = JSON.parse(require("node:fs").readFileSync("archive/versions.json", "utf8"))
+            for (const row of manifest.pulls ?? []) if (Number.isInteger(row?.number) && row.number > 0) console.log(row.number)
+          ')
+          for number in $numbers; do
+            state=$(gh api "repos/${{ github.repository }}/pulls/$number" --jq .state 2>/dev/null || echo unreadable)
+            case "$state" in
+              open) echo "#$number is open — keeping its preview." ;;
+              closed) node scripts/archive-preview.mjs archive --remove "$number" ;;
+              *) echo "::warning::could not read the state of #$number; leaving its preview alone" ;;
+            esac
+          done
+
+      - name: Archive this build and prune what falls out of the window
+        run: node scripts/archive-versions.mjs archive dist-pinned
+
+      # Not fatal: a site that publishes but fails to remember it did is better
+      # than one that does not publish, and the script is idempotent per commit.
+      - name: Publish the archive
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          cd archive
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          if git diff --quiet --cached; then
+            echo "Nothing changed."
+          else
+            git commit --quiet -m 'archive ${{ steps.commit.outputs.short }}'
+            git push --quiet origin "HEAD:refs/heads/$ARCHIVE_BRANCH"
+          fi
+
+      - name: Assemble the site
+        run: |
+          set -euo pipefail
+          cp -R archive/v dist/v
+          if [ -d archive/pr ]; then cp -R archive/pr dist/pr; fi
+          cp archive/versions.json dist/versions.json
+          du -sh dist dist/v
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

@@ -1,0 +1,105 @@
+/**
+ * What the views hold to get their data: one interface, three sources.
+ *
+ * - The **desktop** app's window asks the main process, which runs the engine
+ *   with the `gh` login, through the preload's bridge (electron/preload.ts).
+ * - A tab opened by **`ght serve`** asks the server over HTTP, and is told of
+ *   changes on an event stream (node/serve.ts).
+ * - The **site**, its archived copies and its previews have no engine to ask:
+ *   GitHub Pages runs no process that could hold a token. They run the demo
+ *   (src/demo/engine.ts), which makes the same shapes up (SPECS §2).
+ *
+ * The first two only *relay* an engine that runs elsewhere, so both are a
+ * {@link Mirror}: the snapshot the engine sent once, kept current by applying
+ * every change it sends after.
+ */
+
+import type { Change, EngineStatus, Queues, RepoState, Snapshot } from '../model'
+
+export interface EngineClient {
+  /** Where the data comes from, for the status bar to say. */
+  readonly source: 'github' | 'demo'
+  /** The state now. Cheap: a reference, not a copy. */
+  snapshot(): Snapshot
+  /** Every change from now on. Returns the unsubscribe. */
+  subscribe(listener: (change: Change) => void): () => void
+  /** Ask about everything again now, or about one repository. */
+  refresh(key?: string): void
+  /** The repository the reader selected, which the engine polls as hot (SPECS §3.3); `null` for none. */
+  focus(key: string | null): void
+}
+
+export const EMPTY_QUEUES: Queues = { review: [], elsewhere: [], loaded: false }
+
+export function emptyStatus(source: 'github' | 'demo'): EngineStatus {
+  return {
+    source,
+    state: 'starting',
+    message: source === 'demo' ? 'Recorded sample data.' : 'Connecting to GitHub…',
+    me: null,
+    owners: [],
+    lastSync: null,
+    rate: { core: null, graphql: null, search: null },
+    hot: 0,
+    configPath: '',
+  }
+}
+
+export function emptySnapshot(source: 'github' | 'demo'): Snapshot {
+  return { status: emptyStatus(source), repos: [], queues: EMPTY_QUEUES }
+}
+
+/**
+ * Apply one change to a snapshot, returning the next one.
+ *
+ * A new object at the top and a new `repos` array whenever a repository
+ * changes, so a view can tell *something changed* by identity; the repository
+ * states themselves are replaced whole, never patched, which is what keeps the
+ * message format this small.
+ */
+export function applyChange(snapshot: Snapshot, change: Change): Snapshot {
+  switch (change.type) {
+    case 'snapshot':
+      return change.snapshot
+    case 'status':
+      return { ...snapshot, status: change.status }
+    case 'queues':
+      return { ...snapshot, queues: change.queues }
+    case 'drop':
+      return { ...snapshot, repos: snapshot.repos.filter((state) => state.repo.key !== change.key) }
+    case 'repo':
+      return { ...snapshot, repos: upsert(snapshot.repos, change.state) }
+  }
+}
+
+function upsert(repos: RepoState[], state: RepoState): RepoState[] {
+  const at = repos.findIndex((held) => held.repo.key === state.repo.key)
+  if (at < 0) return [...repos, state]
+  const next = repos.slice()
+  next[at] = state
+  return next
+}
+
+/** A snapshot kept current from a stream of changes, and passed on to listeners. */
+export class Mirror {
+  private current: Snapshot
+  private readonly listeners = new Set<(change: Change) => void>()
+
+  constructor(source: 'github' | 'demo') {
+    this.current = emptySnapshot(source)
+  }
+
+  get snapshot(): Snapshot {
+    return this.current
+  }
+
+  apply(change: Change): void {
+    this.current = applyChange(this.current, change)
+    for (const listener of this.listeners) listener(change)
+  }
+
+  subscribe(listener: (change: Change) => void): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+}

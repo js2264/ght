@@ -1,0 +1,75 @@
+name: Tests
+
+# Every push to main and every pull request: the types, the suite, every build
+# (the site, the server, the desktop bundles), and the gallery — the app driven
+# in Chromium on the demo, every view and panel in both themes, uploaded as the
+# `gallery` artifact so a reviewer sees what a change looks like (CLAUDE.md).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The suite and the bundles need Electron's types, not its 100 MB binary.
+  ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Tests
+        run: npm test
+      - name: Build the site
+        run: npm run build
+      - name: Build the server
+        run: npm run build:server
+      - name: Build the desktop bundles
+        run: npm run build:desktop
+      - name: Build a pinned copy
+        run: npm run build:pinned
+        env:
+          PINNED_BASE: /ght/v/0000000/
+
+  gallery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Install Playwright and Chromium
+        run: |
+          npm install --no-save playwright@1
+          npx playwright install --with-deps chromium
+      - name: Take the gallery
+        run: |
+          npx vite --host 127.0.0.1 --port 5173 &
+          timeout 60 bash -c 'until curl -sf http://127.0.0.1:5173/ >/dev/null; do sleep 1; done'
+          node scripts/ui-gallery.mjs gallery
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: gallery
+          path: gallery/
+          retention-days: 14

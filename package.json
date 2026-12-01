@@ -1,0 +1,71 @@
+{
+  "name": "ght",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A tracker for the GitHub repositories you maintain: commits, pull requests and Actions, live, one card per repository.",
+  "homepage": "https://js2264.github.io/ght/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/js2264/ght.git"
+  },
+  "bugs": {
+    "url": "https://github.com/js2264/ght/issues"
+  },
+  "author": "Jacques Serizay",
+  "license": "UNLICENSED",
+  "main": "dist-electron/main/main.cjs",
+  "bin": {
+    "ght": "bin/ght.mjs"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "build:pinned": "vite build --config vite.pinned.config.ts && node scripts/check-pinned-build.mjs",
+    "build:server": "npm run typecheck && vite build --config vite.server.config.ts && node scripts/build-node.mjs server",
+    "build:desktop": "npm run typecheck && vite build --config vite.desktop.config.ts && node scripts/build-node.mjs desktop && node scripts/check-desktop-build.mjs",
+    "start:desktop": "npm run build:desktop && electron .",
+    "dist:desktop": "npm run build:desktop && electron-builder --config electron-builder.config.cjs --publish never",
+    "serve": "node bin/ght.mjs serve",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.node.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "icons": "node scripts/build-icons.mjs",
+    "icons:app": "node scripts/make-app-icon.mjs",
+    "gallery": "node scripts/ui-gallery.mjs gallery",
+    "preversion": "npm run typecheck && npm test",
+    "version": "node scripts/changelog-check.mjs"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "^24.13.3",
+    "chromokit": "github:js2264/chromokit#v0.2.1",
+    "electron": "43.7.9",
+    "electron-builder": "26.15.3",
+    "esbuild": "^0.25.12",
+    "jsdom": "^30.0.1",
+    "lucide-static": "^1.28.0",
+    "simple-icons": "^16.27.1",
+    "typescript": "^5.9.3",
+    "vite": "^6.4.3",
+    "vitest": "^3.2.7",
+    "yaml": "^2.9.1"
+  },
+  "comments": {
+    "private": "Not published to a registry: ght is an application, installed from a release's .dmg or run from a clone (README). `license: UNLICENSED` is npm's word for no licence granted, which is what the repository carries.",
+    "main": "The Electron entry point, compiled by scripts/build-node.mjs from electron/main.ts with the engine bundled into it, because the main process cannot load the ES modules under src/ as they are. Meaningless to the web build, whose entry is index.html.",
+    "bin": "`ght serve`: the same engine as the desktop app, behind a local HTTP server, for a browser tab instead of a window. bin/ght.mjs runs dist-server/ght.mjs, which `npm run build:server` writes.",
+    "dependencies": "None at run time. Everything the app, the server and the main process import is bundled at build time — the renderer by Vite, the main process and the server by esbuild — so an installed app carries no node_modules.",
+    "electron": "Pinned exactly, as chromosomix pins it: this is the browser the desktop user runs, so a floating range would change the rendering engine under an `npm ci`. The same version as chromosomix's, so the two apps run on one Chromium. Bumping it is a CHANGELOG `Changed` entry.",
+    "electron-builder": "Pinned exactly for the same reason: it decides what goes into the .dmg.",
+    "chromokit": "The design tokens and components (`--cx-*`, `.cx-badge`, `.cx-ring`…), from a tag of the kit's repository: chromokit is not on npm. The app's own pieces — the shell, the drawer, the columns, the cards — are ght's and live in src/ui/styles.css on top of it.",
+    "yaml": "Reads and writes ~/.config/ght/config.yml. Bundled into the main process and the server; the renderer never sees the file.",
+    "build:pinned": "The archived copy of one commit for `<base>v/<commit>/`, or the preview of a pull request for `<base>pr/<number>/` (docs/deploy.md). Needs PINNED_BASE and refuses to build without it, because the base contains a commit hash or a number and there is nothing to guess. Then it asserts the shape of what came out.",
+    "build:desktop": "A second reading of the same source, never an edit to the first: the renderer through vite.desktop.config.ts, the main process and the preload through esbuild, then the shape asserted, because every way that shape goes wrong is silent.",
+    "dist:desktop": "The installers. Not part of `preversion`, which would otherwise download Electron and pack a .dmg to bump a number; .github/workflows/release.yml runs it on a macOS runner for every `v*` tag.",
+    "version": "`npm version <patch|minor|major>` is the whole release: `preversion` typechecks and tests, this names CHANGELOG.md's [Unreleased] section after the new version and stages it, npm commits and tags. `git push --follow-tags` then publishes: the deploy keeps that build for ever under /v/<tag>/, and release.yml builds the installers."
+  }
+}

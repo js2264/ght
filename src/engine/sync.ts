@@ -1,0 +1,495 @@
+/**
+ * The engine: what the desktop app's main process and `ght serve` run with a
+ * `gh` token, and what keeps every card current (SPECS §3).
+ *
+ * **Discovery** lists the repositories of every owner the configuration names
+ * (your own login by default), plus the ones it includes by name, less the
+ * ones it excludes, every ten minutes.
+ *
+ * **Polling** asks about each part of each repository — its branches, its
+ * open pull requests, its runs, a running run's jobs, its workflow files — on
+ * that part's own clock, set by how recently the repository moved
+ * (src/engine/schedule.ts). Every poll is a conditional REST request, free
+ * when nothing changed; only a change sends the GraphQL query that reads the
+ * detail. A run that starts or finishes marks its repository's commits and
+ * pull requests stale, because their check rollups moved with it.
+ *
+ * **Everything is published as changes** (src/model.ts `Change`): a repository
+ * whose state moved is sent whole, and the status — live, the budget, the
+ * last sync — on its own. The engine never sends a diff it would have to get
+ * right; the view rebuilds one card.
+ */
+
+import type { Budget, Change, EngineStatus, Person, Queues, Repo, RepoState, Snapshot } from '../model'
+import { activityOf, emptyState, repoKey } from '../model'
+import { applyChange, emptySnapshot, type EngineClient } from './client'
+import { GitHub, GitHubError, type Resource } from './github'
+import { PULLS_QUERY, REFS_QUERY, graphBranches, graphPulls, restJobs, restPerson, restRepo, restRuns, restWorkflows, searchPull } from './map'
+import { budgetFactor, nextDue, tierOf, type Part } from './schedule'
+import { isMoving } from './states'
+
+export interface Config {
+  /** Owners whose repositories are tracked; empty means the signed-in user alone. */
+  owners: string[]
+  /** More repositories, by `owner/name`, from owners not tracked whole. */
+  include: string[]
+  /** Repositories left out, by `owner/name`. */
+  exclude: string[]
+}
+
+export interface EngineOptions {
+  token: string
+  config: Config
+  configPath?: string
+  fetch?: typeof fetch
+  log?(message: string): void
+}
+
+const SECOND = 1000
+const MINUTE = 60 * SECOND
+const DISCOVERY_EVERY = 10 * MINUTE
+const QUEUES_EVERY = 2 * MINUTE
+const CONCURRENCY = 4
+const PARTS: Part[] = ['branches', 'pulls', 'runs', 'jobs', 'workflows']
+const BRANCHES = 12
+const HISTORY = 10
+
+const id = (key: string, part: Part): string => `${key}\u0000${part}`
+
+export class GitHubEngine implements EngineClient {
+  readonly source = 'github' as const
+  private state: Snapshot
+  private readonly listeners = new Set<(change: Change) => void>()
+  private readonly github: GitHub
+  /** When each part of each repository was last asked about; 0 is *now*. */
+  private readonly last = new Map<string, number>()
+  private readonly busy = new Set<string>()
+  /** Repositories whose commits' or pull requests' checks moved with a run. */
+  private readonly stale = { branches: new Set<string>(), pulls: new Set<string>() }
+  private readonly ownerKinds = new Map<string, 'org' | 'user'>()
+  private running = 0
+  private timer: ReturnType<typeof setInterval> | null = null
+  private focused: string | null = null
+  private discoveredAt = 0
+  private discovering = false
+  private queuesAt = 0
+  private pausedUntil = 0
+  private statusQueued = false
+  /**
+   * What is wrong right now, a sentence each, or `''`. The status is derived
+   * from all of them at once ({@link recompute}), so that recovering from one
+   * — the budget refilling — cannot report *live* over another that still
+   * holds, such as an organisation that refused to be listed.
+   */
+  private readonly trouble = { signedOut: '', offline: '', rate: '', budget: '', owners: '' }
+
+  constructor(private readonly options: EngineOptions) {
+    this.github = new GitHub({ token: options.token, ...(options.fetch === undefined ? {} : { fetch: options.fetch }), onRate: (resource, budget) => this.onRate(resource, budget) })
+    const empty = emptySnapshot('github')
+    this.state = { ...empty, status: { ...empty.status, configPath: options.configPath ?? '', owners: options.config.owners } }
+  }
+
+  start(): void {
+    if (this.timer !== null) return
+    void this.discover()
+    this.timer = setInterval(() => this.tick(), SECOND)
+  }
+
+  stop(): void {
+    if (this.timer !== null) clearInterval(this.timer)
+    this.timer = null
+  }
+
+  snapshot(): Snapshot {
+    return this.state
+  }
+
+  subscribe(listener: (change: Change) => void): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  refresh(key?: string): void {
+    const keys = key === undefined ? this.state.repos.map((state) => state.repo.key) : [key]
+    for (const each of keys) for (const part of PARTS) this.last.set(id(each, part), 0)
+    if (key === undefined) {
+      this.discoveredAt = 0
+      this.queuesAt = 0
+      if (this.pausedUntil !== Number.POSITIVE_INFINITY) this.pausedUntil = 0
+    }
+  }
+
+  focus(key: string | null): void {
+    this.focused = key
+    if (key !== null) for (const part of ['runs', 'jobs'] as Part[]) this.last.set(id(key, part), 0)
+    this.setStatus({})
+  }
+
+  // ---- publishing -----------------------------------------------------------
+
+  private publish(change: Change): void {
+    this.state = applyChange(this.state, change)
+    for (const listener of this.listeners) listener(change)
+  }
+
+  private get(key: string): RepoState | undefined {
+    return this.state.repos.find((state) => state.repo.key === key)
+  }
+
+  private update(key: string, change: (state: RepoState) => RepoState): void {
+    const state = this.get(key)
+    if (state === undefined) return
+    const next = change(state)
+    next.activity = activityOf(next)
+    this.publish({ type: 'repo', state: next })
+  }
+
+  /** Merge into the status and send it, at most once a tick: rate headers arrive with every response. */
+  private setStatus(patch: Partial<EngineStatus>): void {
+    this.state = { ...this.state, status: { ...this.state.status, ...patch } }
+    if (this.statusQueued) return
+    this.statusQueued = true
+    setTimeout(() => {
+      this.statusQueued = false
+      const now = Date.now()
+      const hot = this.state.repos.filter((state) => tierOf(state, now, state.repo.key === this.focused) === 'hot').length
+      this.publish({ type: 'status', status: { ...this.state.status, hot } })
+    }, 250)
+  }
+
+  private onRate(resource: Resource, budget: Budget): void {
+    this.setStatus({ rate: { ...this.state.status.rate, [resource]: budget } })
+  }
+
+  /** A request answered: GitHub is reachable and not refusing, so those two troubles are over. */
+  private synced(): void {
+    const status = this.state.status
+    const cleared = this.trouble.offline !== '' || this.trouble.rate !== ''
+    this.trouble.offline = ''
+    this.trouble.rate = ''
+    if (!cleared && status.state !== 'starting' && status.lastSync !== null && Date.now() - Date.parse(status.lastSync) < SECOND) return
+    this.setStatus({ lastSync: new Date().toISOString() })
+    this.recompute()
+  }
+
+  /** The state and its sentence, from every trouble at once, the gravest first. */
+  private recompute(): void {
+    const { signedOut, offline, rate, budget, owners } = this.trouble
+    if (signedOut !== '') this.setStatus({ state: 'signed-out', message: signedOut })
+    else if (offline !== '') this.setStatus({ state: 'offline', message: offline })
+    else if (rate !== '' || budget !== '' || owners !== '') this.setStatus({ state: 'degraded', message: [rate, budget, owners].filter((line) => line !== '').join(' ') })
+    else if (this.state.status.me !== null) this.setStatus({ state: 'live', message: this.liveMessage() })
+  }
+
+  private liveMessage(): string {
+    const login = this.state.status.me?.login ?? 'you'
+    return `Signed in to GitHub as ${login} through gh. Every poll is conditional: an unchanged answer costs nothing.`
+  }
+
+  // ---- the clock ------------------------------------------------------------
+
+  /** How much slower to go, from the worse of the two budgets that polling spends. */
+  private factor(): number {
+    const { core, graphql } = this.state.status.rate
+    return Math.max(core === null ? 1 : budgetFactor(core.remaining, core.limit), graphql === null ? 1 : budgetFactor(graphql.remaining, graphql.limit))
+  }
+
+  private tick(): void {
+    const now = Date.now()
+    if (now < this.pausedUntil) return
+    if (this.discoveredAt === 0 || now - this.discoveredAt > DISCOVERY_EVERY) {
+      if (!this.discovering) void this.discover()
+      if (this.discoveredAt === 0) return
+    }
+    if (now - this.queuesAt > QUEUES_EVERY) void this.queues()
+
+    const factor = this.factor()
+    if (!Number.isFinite(factor)) {
+      const { core, graphql } = this.state.status.rate
+      const spent = [core, graphql].filter((bucket): bucket is Budget => bucket !== null && bucket.remaining / Math.max(1, bucket.limit) <= 0.02)
+      const until = Math.max(...spent.map((bucket) => Date.parse(bucket.reset)), now + MINUTE)
+      this.pausedUntil = until
+      this.trouble.budget = `The hourly budget is nearly spent: polling waits until ${new Date(until).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}.`
+      this.recompute()
+      return
+    }
+    if (this.trouble.budget !== '') {
+      this.trouble.budget = ''
+      this.recompute()
+    }
+
+    const due: Array<{ at: number; activity: string; key: string; part: Part }> = []
+    for (const state of this.state.repos) {
+      const key = state.repo.key
+      const tier = tierOf(state, now, key === this.focused)
+      for (const part of PARTS) {
+        if (part === 'jobs' && !state.runs.some((run) => run.state === 'running')) continue
+        if (state.repo.archived && part !== 'branches') continue
+        const which = id(key, part)
+        if (this.busy.has(which)) continue
+        const last = this.last.get(which) ?? 0
+        const at = last === 0 ? 0 : nextDue(last, key, tier, part, factor)
+        if (at <= now) due.push({ at, activity: state.activity, key, part })
+      }
+    }
+    due.sort((a, b) => a.at - b.at || (a.activity < b.activity ? 1 : a.activity > b.activity ? -1 : 0))
+    for (const task of due) {
+      if (this.running >= CONCURRENCY) break
+      void this.run(task.key, task.part)
+    }
+  }
+
+  private async run(key: string, part: Part): Promise<void> {
+    const which = id(key, part)
+    this.busy.add(which)
+    this.running += 1
+    this.last.set(which, Date.now())
+    try {
+      if (part === 'branches') await this.branches(key)
+      else if (part === 'pulls') await this.pulls(key)
+      else if (part === 'runs') await this.runs(key)
+      else if (part === 'jobs') await this.jobs(key)
+      else await this.workflows(key)
+      this.synced()
+      this.clearProblem(key, part)
+    } catch (error) {
+      this.fail(error, key, part)
+    } finally {
+      this.busy.delete(which)
+      this.running -= 1
+    }
+  }
+
+  private fail(error: unknown, key: string | null, part: Part | 'discovery' | 'queues'): void {
+    const problem = error instanceof GitHubError ? error : new GitHubError(error instanceof Error ? error.message : String(error), -1)
+    this.options.log?.(`${key ?? ''} ${part}: ${problem.message}`)
+    if (problem.isAuth) {
+      this.pausedUntil = Number.POSITIVE_INFINITY
+      this.trouble.signedOut = problem.message
+      this.recompute()
+      return
+    }
+    if (problem.isRateLimit) {
+      this.pausedUntil = problem.retryAt ?? Date.now() + MINUTE
+      this.trouble.rate = `${problem.message} Polling resumes at ${new Date(this.pausedUntil).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}.`
+      this.recompute()
+      return
+    }
+    if (problem.isOffline) {
+      this.pausedUntil = Date.now() + 15 * SECOND
+      this.trouble.offline = `${problem.message} Trying again every fifteen seconds.`
+      this.recompute()
+      return
+    }
+    if (key === null) return
+    // The detail behind a part failed, not its list: the next poll's list may
+    // well be a free 304, which must not read as *nothing to do* — so the
+    // detail stays owed until it has been read.
+    if (part === 'branches') this.stale.branches.add(key)
+    if (part === 'pulls') this.stale.pulls.add(key)
+    // A repository that refuses one part — Actions turned off, a branch list on
+    // an empty repository — says so on its card, and is asked again on its
+    // tier's clock like everything else.
+    const words = { branches: 'The branches', pulls: 'The pull requests', runs: 'The runs', jobs: 'The jobs', workflows: 'The workflows', discovery: '', queues: '' }[part]
+    this.update(key, (state) => ({
+      ...state,
+      loaded: {
+        branches: state.loaded.branches || part === 'branches',
+        pulls: state.loaded.pulls || part === 'pulls',
+        runs: state.loaded.runs || part === 'runs' || part === 'workflows',
+      },
+      problems: [...state.problems.filter((line) => !line.startsWith(words)), `${words} could not be read: ${problem.message}`],
+    }))
+  }
+
+  private clearProblem(key: string, part: Part): void {
+    const words = { branches: 'The branches', pulls: 'The pull requests', runs: 'The runs', jobs: 'The jobs', workflows: 'The workflows' }[part]
+    const state = this.get(key)
+    if (state === undefined || !state.problems.some((line) => line.startsWith(words))) return
+    this.update(key, (current) => ({ ...current, problems: current.problems.filter((line) => !line.startsWith(words)) }))
+  }
+
+  // ---- discovery --------------------------------------------------------------
+
+  private async discover(): Promise<void> {
+    this.discovering = true
+    try {
+      let me = this.state.status.me
+      if (me === null) {
+        me = restPerson((await this.github.get<unknown>('/user')).data)
+        this.setStatus({ me, message: this.liveMessage() })
+      }
+      const owners = this.options.config.owners.length > 0 ? this.options.config.owners : [me.login ?? '']
+      const found: Repo[] = []
+      // One owner that cannot be listed — an organisation that restricts what
+      // an OAuth app may see, a login misspelt in the configuration — costs
+      // that owner's cards and a line in the status, not every other owner's.
+      const refused: string[] = []
+      for (const owner of owners.filter((name) => name !== '')) {
+        try {
+          const path = await this.ownerPath(owner, me)
+          const answer = await this.github.getAll<unknown>(path)
+          for (const item of answer.data) {
+            const repo = restRepo(item)
+            if (repo !== null && repo.owner.toLowerCase() === owner.toLowerCase()) found.push(repo)
+          }
+        } catch (error) {
+          if (error instanceof GitHubError && (error.isAuth || error.isOffline || error.isRateLimit)) throw error
+          refused.push(`${owner} (${error instanceof Error ? error.message : String(error)})`)
+        }
+      }
+      for (const key of this.options.config.include) {
+        if (found.some((repo) => repo.key.toLowerCase() === key.toLowerCase())) continue
+        try {
+          const repo = restRepo((await this.github.get<unknown>(`/repos/${key}`)).data)
+          if (repo !== null) found.push(repo)
+        } catch (error) {
+          this.options.log?.(`include ${key}: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+      const excluded = new Set(this.options.config.exclude.map((key) => key.toLowerCase()))
+      const repos = found.filter((repo) => !excluded.has(repo.key.toLowerCase()))
+      const keys = new Set(repos.map((repo) => repo.key))
+      for (const repo of repos) {
+        const held = this.get(repo.key)
+        if (held === undefined) {
+          this.publish({ type: 'repo', state: emptyState(repo) })
+          continue
+        }
+        const merged: Repo = { ...repo, parent: repo.parent ?? held.repo.parent }
+        if (JSON.stringify(merged) !== JSON.stringify(held.repo)) this.update(repo.key, (state) => ({ ...state, repo: merged }))
+      }
+      for (const state of this.state.repos) if (!keys.has(state.repo.key)) this.publish({ type: 'drop', key: state.repo.key })
+      this.discoveredAt = Date.now()
+      this.trouble.owners = refused.length === 0 ? '' : `Could not list the repositories of ${refused.join('; ')}.`
+      this.setStatus({ owners, me, lastSync: new Date().toISOString() })
+      this.recompute()
+    } catch (error) {
+      // Asked again in half a minute rather than in ten.
+      this.discoveredAt = this.discoveredAt === 0 ? 0 : Date.now() - DISCOVERY_EVERY + 30 * SECOND
+      this.fail(error, null, 'discovery')
+      if (this.discoveredAt === 0 && this.state.status.state === 'starting') this.pausedUntil = Math.max(this.pausedUntil, Date.now() + 30 * SECOND)
+    } finally {
+      this.discovering = false
+    }
+  }
+
+  /** The list of an owner's repositories: yours with private ones, an organisation's, or another user's public ones. */
+  private async ownerPath(owner: string, me: Person): Promise<string> {
+    if (me.login !== null && owner.toLowerCase() === me.login.toLowerCase()) return '/user/repos?affiliation=owner&per_page=100&sort=pushed'
+    let kind = this.ownerKinds.get(owner)
+    if (kind === undefined) {
+      const user = (await this.github.get<{ type?: string }>(`/users/${encodeURIComponent(owner)}`)).data
+      kind = user.type === 'Organization' ? 'org' : 'user'
+      this.ownerKinds.set(owner, kind)
+    }
+    return kind === 'org' ? `/orgs/${encodeURIComponent(owner)}/repos?type=all&per_page=100&sort=pushed` : `/users/${encodeURIComponent(owner)}/repos?type=owner&per_page=100&sort=pushed`
+  }
+
+  private async queues(): Promise<void> {
+    this.queuesAt = Date.now()
+    try {
+      const search = async (query: string): Promise<unknown[]> => {
+        const answer = await this.github.get<{ items?: unknown[] }>(`/search/issues?q=${encodeURIComponent(query)}&per_page=40&sort=updated`)
+        return answer.data.items ?? []
+      }
+      const tracked = new Set(this.state.repos.map((state) => state.repo.key))
+      const review = (await search('is:pr is:open archived:false review-requested:@me')).map(searchPull).filter((pull) => pull !== null)
+      const mine = (await search('is:pr is:open archived:false author:@me')).map(searchPull).filter((pull) => pull !== null)
+      const queues: Queues = { review, elsewhere: mine.filter((pull) => !tracked.has(pull.repo)), loaded: true }
+      this.publish({ type: 'queues', queues })
+    } catch (error) {
+      this.fail(error, null, 'queues')
+    }
+  }
+
+  // ---- the parts ------------------------------------------------------------
+
+  private async branches(key: string): Promise<void> {
+    const state = this.get(key)
+    if (state === undefined) return
+    let changed = true
+    try {
+      changed = (await this.github.get<unknown[]>(`/repos/${key}/branches?per_page=100`)).changed
+    } catch (error) {
+      // An empty repository answers 404 or 409 here: no branch, which is a state, not a fault.
+      if (error instanceof GitHubError && (error.status === 404 || error.status === 409)) {
+        this.update(key, (current) => ({ ...current, branches: [], loaded: { ...current.loaded, branches: true } }))
+        return
+      }
+      throw error
+    }
+    if (!changed && state.loaded.branches && !this.stale.branches.has(key)) return
+    this.stale.branches.delete(key)
+    const [owner, name] = key.split('/')
+    const data = await this.github.graphql<unknown>(REFS_QUERY, { owner, name, default: state.repo.defaultBranch, branches: BRANCHES, history: HISTORY })
+    const { branches, parent } = graphBranches(data, state.repo.defaultBranch)
+    this.update(key, (current) => ({
+      ...current,
+      repo: parent === null ? current.repo : { ...current.repo, parent },
+      branches: branches.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)),
+      loaded: { ...current.loaded, branches: true },
+    }))
+  }
+
+  private async pulls(key: string): Promise<void> {
+    const state = this.get(key)
+    if (state === undefined) return
+    const answer = await this.github.get<unknown[]>(`/repos/${key}/pulls?state=open&per_page=50&sort=updated&direction=desc`)
+    if (!answer.changed && state.loaded.pulls && !this.stale.pulls.has(key)) return
+    this.stale.pulls.delete(key)
+    const [owner, name] = key.split('/')
+    const pulls = answer.data.length === 0 ? [] : graphPulls(await this.github.graphql<unknown>(PULLS_QUERY, { owner, name }), key)
+    this.update(key, (current) => ({ ...current, pulls, loaded: { ...current.loaded, pulls: true } }))
+  }
+
+  private async runs(key: string): Promise<void> {
+    const state = this.get(key)
+    if (state === undefined) return
+    const answer = await this.github.get<unknown>(`/repos/${key}/actions/runs?per_page=40`)
+    if (!answer.changed && state.loaded.runs) return
+    const previous = new Map(state.runs.map((run) => [run.id, run]))
+    const runs = restRuns(answer.data).map((run) => (isMoving(run.state) ? { ...run, jobs: previous.get(run.id)?.jobs ?? null } : run))
+    // A run that began or ended moved a check rollup: the commit it ran on,
+    // and the pull request whose head that commit is, are read again.
+    const moved = runs.some((run) => {
+      const before = previous.get(run.id)
+      return before === undefined ? state.loaded.runs : isMoving(before.state) !== isMoving(run.state)
+    })
+    if (moved) {
+      this.stale.branches.add(key)
+      this.stale.pulls.add(key)
+      this.last.set(id(key, 'branches'), 0)
+      if (state.pulls.length > 0) this.last.set(id(key, 'pulls'), 0)
+    }
+    if (runs.some((run) => run.state === 'running')) this.last.set(id(key, 'jobs'), 0)
+    this.update(key, (current) => ({ ...current, runs, loaded: { ...current.loaded, runs: true } }))
+  }
+
+  private async jobs(key: string): Promise<void> {
+    const state = this.get(key)
+    if (state === undefined) return
+    const going = state.runs.filter((run) => run.state === 'running').slice(0, 4)
+    const counts = new Map<number, { done: number; total: number; failed: number }>()
+    for (const run of going) {
+      const answer = await this.github.get<unknown>(`/repos/${key}/actions/runs/${run.id}/jobs?per_page=100&filter=latest`)
+      counts.set(run.id, restJobs(answer.data))
+    }
+    if (counts.size === 0) return
+    this.update(key, (current) => ({ ...current, runs: current.runs.map((run) => (counts.has(run.id) ? { ...run, jobs: counts.get(run.id) ?? null } : run)) }))
+  }
+
+  private async workflows(key: string): Promise<void> {
+    const state = this.get(key)
+    if (state === undefined) return
+    const answer = await this.github.get<unknown>(`/repos/${key}/actions/workflows?per_page=100`)
+    if (!answer.changed && state.workflows.length > 0) return
+    this.update(key, (current) => ({ ...current, workflows: restWorkflows(answer.data, current.repo.url) }))
+  }
+}
+
+/** `owner/name` of a GitHub URL or of an `owner/name` string; `null` for anything else. */
+export function parseRepoKey(text: string): string | null {
+  const match = /^(?:https:\/\/github\.com\/)?([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(text.trim())
+  return match === null ? null : repoKey(match[1] ?? '', match[2] ?? '')
+}

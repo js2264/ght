@@ -1,0 +1,314 @@
+/**
+ * The demo engine: the recorded dataset of src/demo/data.ts, kept moving.
+ *
+ * What the site, its archived copies and its previews run (SPECS §2.2). It
+ * answers the same interface as the engine that talks to GitHub and sends the
+ * same changes, so every view, the status bar and the drawer are exercised
+ * exactly as they are on the desktop — runs tick through their jobs and finish,
+ * a push lands on a branch and starts its workflows, Dependabot opens a pull
+ * request, a review arrives. The simulation is seeded, so it plays the same way
+ * from the same start.
+ *
+ * `still` stops it and fixes the clock, for the gallery and the tests, whose
+ * pictures must come out the same twice.
+ */
+
+import type { EngineClient } from '../engine/client'
+import type { Change, EngineStatus, JobState, Pull, RepoState, Run, Snapshot } from '../model'
+import { activityOf } from '../model'
+import { now } from '../clock'
+import { demoQueues, demoRepos, DEPENDABOT, OWNER, rng, sha } from './data'
+
+const TICK = 1500
+
+export interface DemoOptions {
+  /** Do not simulate: the dataset as it was made, for pictures and tests. */
+  still?: boolean
+  seed?: number
+}
+
+function iso(at: number): string {
+  return new Date(at).toISOString().replace(/\.\d{3}Z$/, 'Z')
+}
+
+export class DemoEngine implements EngineClient {
+  readonly source = 'demo' as const
+
+  private state: Snapshot
+  private readonly listeners = new Set<(change: Change) => void>()
+  private readonly random: () => number
+  private timer: ReturnType<typeof setInterval> | null = null
+  private ticks = 0
+  private focused: string | null = null
+  private nextPull = 900
+
+  constructor(private readonly options: DemoOptions = {}) {
+    const at = now()
+    this.random = rng((options.seed ?? 2264) + 1)
+    const repos = demoRepos(at, options.seed)
+    this.state = {
+      status: this.status(repos, at),
+      repos,
+      queues: demoQueues(at),
+    }
+  }
+
+  /** Start the simulation. Nothing happens in a still demo. */
+  start(): void {
+    if (this.options.still === true || this.timer !== null) return
+    this.timer = setInterval(() => this.tick(), TICK)
+  }
+
+  stop(): void {
+    if (this.timer !== null) clearInterval(this.timer)
+    this.timer = null
+  }
+
+  snapshot(): Snapshot {
+    return this.state
+  }
+
+  subscribe(listener: (change: Change) => void): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  refresh(): void {
+    this.publish({ type: 'status', status: this.status(this.state.repos, now()) })
+  }
+
+  focus(key: string | null): void {
+    this.focused = key
+    this.publish({ type: 'status', status: this.status(this.state.repos, now()) })
+  }
+
+  private status(repos: RepoState[], at: number): EngineStatus {
+    const hot = repos.filter((state) => state.repo.key === this.focused || state.runs.some((run) => run.state === 'running' || run.state === 'queued')).length
+    return {
+      source: 'demo',
+      state: 'live',
+      message: 'Sample data: real repository names, made-up activity. Nothing is asked of GitHub.',
+      me: OWNER,
+      owners: ['js2264', 'koszullab'],
+      lastSync: iso(at),
+      rate: { core: null, graphql: null, search: null },
+      hot,
+      configPath: '',
+    }
+  }
+
+  private publish(change: Change): void {
+    switch (change.type) {
+      case 'repo': {
+        const at = this.state.repos.findIndex((state) => state.repo.key === change.state.repo.key)
+        const repos = this.state.repos.slice()
+        if (at < 0) repos.push(change.state)
+        else repos[at] = change.state
+        this.state = { ...this.state, repos }
+        break
+      }
+      case 'status':
+        this.state = { ...this.state, status: change.status }
+        break
+      case 'queues':
+        this.state = { ...this.state, queues: change.queues }
+        break
+      default:
+        break
+    }
+    for (const listener of this.listeners) listener(change)
+  }
+
+  /** One step of the simulation. */
+  private tick(): void {
+    this.ticks += 1
+    const at = now()
+    const changed = new Set<string>()
+
+    for (const state of this.state.repos) {
+      const next = this.advanceRuns(state, at)
+      if (next !== state) {
+        this.publish({ type: 'repo', state: next })
+        changed.add(next.repo.key)
+      }
+    }
+
+    // Every twenty seconds or so something new happens somewhere.
+    if (this.ticks % 13 === 0) {
+      const next = this.push(at)
+      if (next !== null) {
+        this.publish({ type: 'repo', state: next })
+        changed.add(next.repo.key)
+      }
+    }
+    if (this.ticks % 29 === 0) {
+      const next = this.pullEvent(at)
+      if (next !== null) {
+        this.publish({ type: 'repo', state: next })
+        changed.add(next.repo.key)
+      }
+    }
+
+    if (changed.size > 0 || this.ticks % 4 === 0) {
+      this.publish({ type: 'status', status: this.status(this.state.repos, at) })
+    }
+  }
+
+  /** Move a repository's queued and running runs one step on. */
+  private advanceRuns(state: RepoState, at: number): RepoState {
+    if (!state.runs.some((run) => run.state === 'running' || run.state === 'queued')) return state
+    let moved = false
+    const runs = state.runs.map((run): Run => {
+      if (run.state === 'queued') {
+        if (this.random() > 0.4) return run
+        moved = true
+        return { ...run, state: 'running', startedAt: iso(at), updatedAt: iso(at), jobs: { done: 0, total: run.jobs?.total ?? 3, failed: 0 } }
+      }
+      if (run.state !== 'running') return run
+      if (this.random() > 0.3) return run
+      moved = true
+      const jobs = run.jobs ?? { done: 0, total: 3, failed: 0 }
+      const done = Math.min(jobs.total, jobs.done + 1)
+      const failed = jobs.failed + (this.random() < 0.06 ? 1 : 0)
+      if (done < jobs.total) return { ...run, updatedAt: iso(at), jobs: { done, total: jobs.total, failed } }
+      const outcome: JobState = failed > 0 ? 'failed' : 'done'
+      return { ...run, state: outcome, updatedAt: iso(at), jobs: null }
+    })
+    if (!moved) return state
+    const next: RepoState = { ...state, runs }
+    next.branches = this.syncHeadChecks(next)
+    next.pulls = next.pulls.map((pull) => {
+      const run = runs.find((candidate) => candidate.branch === pull.head)
+      return run === undefined ? pull : { ...pull, checks: run.state }
+    })
+    next.activity = activityOf(next)
+    return next
+  }
+
+  /** The default branch's newest commit carries the state of its newest push run. */
+  private syncHeadChecks(state: RepoState): RepoState['branches'] {
+    return state.branches.map((branch) => {
+      const run = state.runs.find((candidate) => candidate.branch === branch.name)
+      const head = branch.commits[0]
+      if (run === undefined || head === undefined || head.checks === run.state) return branch
+      return { ...branch, commits: [{ ...head, checks: run.state }, ...branch.commits.slice(1)] }
+    })
+  }
+
+  /** A push to a recently active repository: a commit, and its workflows queued. */
+  private push(at: number): RepoState | null {
+    const candidates = this.state.repos.filter((state) => !state.repo.archived && state.workflows.length > 0)
+    const state = candidates[Math.floor(this.random() * Math.min(candidates.length, 6))]
+    if (state === undefined) return null
+    const target = state.branches.find((branch) => branch.name !== state.repo.defaultBranch && !branch.name.startsWith('dependabot')) ?? state.branches[0]
+    if (target === undefined) return null
+    const hash = sha(this.random)
+    const headline = PUSHES[Math.floor(this.random() * PUSHES.length)] ?? 'Tidy up'
+    const commit = {
+      sha: hash,
+      headline,
+      author: OWNER,
+      date: iso(at),
+      url: `${state.repo.url}/commit/${hash}`,
+      checks: 'queued' as JobState,
+    }
+    const branches = state.branches
+      .map((branch) =>
+        branch.name === target.name
+          ? { ...branch, sha: hash, date: iso(at), ahead: branch.name === state.repo.defaultBranch ? 0 : (branch.ahead ?? 0) + 1, commits: [commit, ...branch.commits].slice(0, 12) }
+          : branch.name === state.repo.defaultBranch || target.name !== state.repo.defaultBranch
+            ? branch
+            : { ...branch, behind: (branch.behind ?? 0) + 1 },
+      )
+      .sort((a, b) => (a.date < b.date ? 1 : -1))
+    const fresh: Run[] = state.workflows
+      .filter((flow) => /test|ci|check/i.test(flow.name))
+      .map((flow) => {
+        const id = 20_000_000_000 + Math.floor(this.random() * 1e9)
+        const previous = state.runs.find((run) => run.workflowId === flow.id)
+        return {
+          id,
+          workflowId: flow.id,
+          name: flow.name,
+          title: headline,
+          number: (previous?.number ?? 0) + 1,
+          attempt: 1,
+          state: 'queued',
+          event: 'push',
+          branch: target.name,
+          sha: hash,
+          actor: OWNER,
+          createdAt: iso(at),
+          updatedAt: iso(at),
+          startedAt: iso(at),
+          url: `${state.repo.url}/actions/runs/${id}`,
+          jobs: { done: 0, total: previous?.jobs?.total ?? 4, failed: 0 },
+        }
+      })
+    const next: RepoState = {
+      ...state,
+      repo: { ...state.repo, pushedAt: iso(at) },
+      branches,
+      runs: [...fresh, ...state.runs].slice(0, 40),
+    }
+    next.activity = activityOf(next)
+    return next
+  }
+
+  /** Something happens to a pull request: Dependabot opens one, or a review lands. */
+  private pullEvent(at: number): RepoState | null {
+    const withPulls = this.state.repos.filter((state) => state.pulls.some((pull) => pull.review === 'required' && !pull.author.bot))
+    if (this.random() < 0.5 && withPulls.length > 0) {
+      const state = withPulls[Math.floor(this.random() * withPulls.length)]
+      if (state === undefined) return null
+      const pulls = state.pulls.map((pull): Pull => (pull.review === 'required' && !pull.author.bot ? { ...pull, review: 'approved', updatedAt: iso(at) } : pull))
+      const next = { ...state, pulls: pulls.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1)) }
+      next.activity = activityOf(next)
+      return next
+    }
+    const candidates = this.state.repos.filter((state) => state.workflows.length > 0 && !state.repo.archived)
+    const state = candidates[Math.floor(this.random() * candidates.length)]
+    if (state === undefined) return null
+    const [what, from, to] = BUMPS[Math.floor(this.random() * BUMPS.length)] ?? ['actions/checkout', '6', '7']
+    this.nextPull += 1
+    const number = Math.max(this.nextPull, ...state.pulls.map((pull) => pull.number + 1))
+    const pull: Pull = {
+      repo: state.repo.key,
+      number,
+      title: `Bump ${what} from ${from} to ${to}`,
+      url: `${state.repo.url}/pull/${number}`,
+      author: DEPENDABOT,
+      draft: false,
+      createdAt: iso(at),
+      updatedAt: iso(at),
+      head: `dependabot/github_actions/${what.replace(/[^a-z0-9]+/gi, '-')}-${to}`,
+      base: state.repo.defaultBranch,
+      review: 'required',
+      checks: 'running',
+      mergeable: true,
+      additions: 2,
+      deletions: 2,
+      comments: 0,
+      labels: [{ name: 'dependencies', color: '0366d6' }],
+    }
+    const next: RepoState = { ...state, pulls: [pull, ...state.pulls] }
+    next.activity = activityOf(next)
+    return next
+  }
+}
+
+const PUSHES = [
+  'Fix the empty state of a filtered table',
+  'Docs: say what the default does',
+  'Tests: the case a reader hit on Friday',
+  'Speed up the first read of a large file',
+  'Name the column after what it holds',
+  'Refuse a range that ends before it starts',
+]
+
+const BUMPS: Array<[string, string, string]> = [
+  ['actions/setup-node', '6', '7'],
+  ['actions/setup-python', '6', '7'],
+  ['astral-sh/setup-uv', '6', '7'],
+  ['codecov/codecov-action', '5', '6'],
+]

@@ -1,0 +1,117 @@
+name: Release
+
+# Builds the macOS app — a .dmg and a .zip for Apple silicon and for Intel —
+# and attaches them to a **draft** release for the tag, whose body is that
+# version's CHANGELOG section, for a person to look at and publish.
+#
+# The trigger is the tag, as in chromosomix: `npm version` makes one only after
+# `preversion` has typechecked and tested and the changelog check has named the
+# section. The first job refuses a tag that is not `v` and package.json's
+# version — a tag made by hand on GitHub's release form would otherwise build
+# installers that call themselves the previous version.
+#
+# Not in the `pages` group: the site is published by deploy.yml, from another
+# command, and nothing here can delay or undo it.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing release tag to build and attach to (e.g. v0.2.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    name: the tag is package.json's version
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+      - name: Refuse a tag npm version did not make
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error title=Not a release tag::$TAG is on a commit whose package.json says $version. Cut a release with npm version, then push with --follow-tags."
+            exit 1
+          fi
+
+  macos:
+    name: macOS app
+    needs: version
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Build the app
+        run: npm run dist:desktop
+        env:
+          # No Developer ID: signed ad hoc (electron-builder.config.cjs), so
+          # electron-builder must not go looking for an identity.
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos
+          path: |
+            release/*.dmg
+            release/*.zip
+          if-no-files-found: error
+          retention-days: 7
+
+  draft:
+    name: draft release
+    needs: macos
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: macos
+          path: release
+      - name: The changelog section of this version
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          version="${TAG#v}"
+          awk -v v="$version" '
+            $0 ~ "^## \\[" v "\\]" { keep = 1; next }
+            keep && /^## \[/ { exit }
+            keep { print }
+          ' CHANGELOG.md > notes.md
+          test -s notes.md || echo "See CHANGELOG.md." > notes.md
+      - name: Create the draft, or attach to it
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" release/* --clobber
+          else
+            gh release create "$TAG" release/* --draft --title "ght ${TAG#v}" --notes-file notes.md
+          fi

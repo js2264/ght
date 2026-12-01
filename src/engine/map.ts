@@ -1,0 +1,309 @@
+/**
+ * GitHub's answers, turned into the model (src/model.ts), and the GraphQL
+ * queries that ask for them.
+ *
+ * Pure functions over parsed JSON, so each is tested on a recorded answer
+ * rather than on the network (test/map.test.ts). Every field is read
+ * defensively: an answer is untrusted input, and a missing field is a card
+ * that says less, never a card that throws.
+ */
+
+import type { Branch, Commit, Label, Person, Pull, Repo, ReviewState, Run, Workflow } from '../model'
+import { NOBODY, repoKey } from '../model'
+import { rollupState, runState } from './states'
+
+type Json = Record<string, unknown>
+
+function obj(value: unknown): Json {
+  return typeof value === 'object' && value !== null ? (value as Json) : {}
+}
+
+function str(value: unknown, fallback = ''): string {
+  return typeof value === 'string' ? value : fallback
+}
+
+function int(value: unknown, fallback = 0): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : fallback
+}
+
+function list(value: unknown): unknown[] {
+  return Array.isArray(value) ? value : []
+}
+
+/** A GitHub user from REST (`login`, `avatar_url`, `html_url`, `type`). */
+export function restPerson(value: unknown): Person {
+  const user = obj(value)
+  const login = str(user['login'])
+  if (login === '') return NOBODY
+  return {
+    login,
+    name: login,
+    avatar: str(user['avatar_url']) || null,
+    url: str(user['html_url']) || `https://github.com/${login}`,
+    bot: user['type'] === 'Bot' || login.endsWith('[bot]'),
+  }
+}
+
+/** An actor from GraphQL (`login`, `avatarUrl`, `url`, `__typename`). */
+export function graphPerson(value: unknown, gitName = ''): Person {
+  const actor = obj(value)
+  const login = str(actor['login'])
+  if (login === '') return gitName === '' ? NOBODY : { ...NOBODY, name: gitName }
+  const bot = actor['__typename'] === 'Bot' || login.endsWith('[bot]')
+  return {
+    login: bot && !login.endsWith('[bot]') ? `${login}[bot]` : login,
+    name: bot && !login.endsWith('[bot]') ? `${login}[bot]` : login,
+    avatar: str(actor['avatarUrl']) || null,
+    url: str(actor['url']) || null,
+    bot,
+  }
+}
+
+/** A repository from a REST list (`/user/repos`, `/orgs/{org}/repos`). */
+export function restRepo(value: unknown): Repo | null {
+  const repo = obj(value)
+  const owner = str(obj(repo['owner'])['login'])
+  const name = str(repo['name'])
+  if (owner === '' || name === '') return null
+  return {
+    key: repoKey(owner, name),
+    owner,
+    name,
+    url: str(repo['html_url'], `https://github.com/${owner}/${name}`),
+    description: str(repo['description']),
+    private: repo['private'] === true,
+    fork: repo['fork'] === true,
+    parent: str(obj(repo['parent'])['full_name']) || null,
+    archived: repo['archived'] === true,
+    defaultBranch: str(repo['default_branch'], 'main'),
+    pushedAt: str(repo['pushed_at']),
+    language: str(repo['language']) || null,
+    stars: int(repo['stargazers_count']),
+  }
+}
+
+// ---- branches and their commits --------------------------------------------
+
+/**
+ * The branches that moved most recently, each with its latest commits and
+ * their checks, and each compared with the default branch.
+ *
+ * `compare(headRef: $default)` on a branch compares *it* as the base with the
+ * default branch as the head, so its `aheadBy` is what the default branch has
+ * that the branch has not — the branch's *behind* — and the other way round.
+ * The repository's own fields come too, because the REST list has no
+ * `parent` for a fork.
+ */
+export const REFS_QUERY = /* GraphQL */ `
+  fragment BranchFields on Ref {
+    name
+    compare(headRef: $default) { aheadBy behindBy }
+    target {
+      ... on Commit {
+        oid
+        committedDate
+        history(first: $history) {
+          nodes {
+            oid
+            messageHeadline
+            committedDate
+            url
+            author { name user { login avatarUrl url } }
+            statusCheckRollup { state }
+          }
+        }
+      }
+    }
+  }
+
+  query Refs($owner: String!, $name: String!, $default: String!, $branches: Int!, $history: Int!) {
+    repository(owner: $owner, name: $name) {
+      parent { nameWithOwner }
+      defaultBranchRef { ...BranchFields }
+      refs(refPrefix: "refs/heads/", first: $branches, orderBy: { field: TAG_COMMIT_DATE, direction: DESC }) {
+        totalCount
+        nodes { ...BranchFields }
+      }
+    }
+  }
+`
+
+export function graphBranches(data: unknown, defaultBranch: string): { branches: Branch[]; parent: string | null } {
+  const repository = obj(obj(data)['repository'])
+  const parent = str(obj(repository['parent'])['nameWithOwner']) || null
+  // The default branch always, even in a fork whose newest dozen branches
+  // are all somebody else's: it is the branch every other one is measured
+  // against, and the Commits card's fallback.
+  const nodes = list(obj(repository['refs'])['nodes'])
+  const fallback = repository['defaultBranchRef']
+  if (fallback !== null && fallback !== undefined && !nodes.some((node) => str(obj(node)['name']) === str(obj(fallback)['name']))) nodes.push(fallback)
+  const branches: Branch[] = []
+  for (const node of nodes) {
+    const ref = obj(node)
+    const name = str(ref['name'])
+    const target = obj(ref['target'])
+    if (name === '' || str(target['oid']) === '') continue
+    const compare = ref['compare'] === null ? null : obj(ref['compare'])
+    const commits: Commit[] = list(obj(target['history'])['nodes']).map((value) => {
+      const commit = obj(value)
+      const author = obj(commit['author'])
+      return {
+        sha: str(commit['oid']),
+        headline: str(commit['messageHeadline']),
+        author: graphPerson(author['user'], str(author['name'])),
+        date: str(commit['committedDate']),
+        url: str(commit['url']),
+        checks: rollupState(str(obj(commit['statusCheckRollup'])['state']) || null),
+      }
+    })
+    const isDefault = name === defaultBranch
+    branches.push({
+      name,
+      sha: str(target['oid']),
+      date: str(target['committedDate']),
+      ahead: isDefault ? 0 : compare === null ? null : int(compare['behindBy'], 0),
+      behind: isDefault ? 0 : compare === null ? null : int(compare['aheadBy'], 0),
+      commits,
+    })
+  }
+  return { branches, parent }
+}
+
+// ---- pull requests ----------------------------------------------------------
+
+export const PULLS_QUERY = /* GraphQL */ `
+  query Pulls($owner: String!, $name: String!) {
+    repository(owner: $owner, name: $name) {
+      pullRequests(states: OPEN, first: 40, orderBy: { field: UPDATED_AT, direction: DESC }) {
+        nodes {
+          number title url isDraft createdAt updatedAt additions deletions
+          headRefName baseRefName mergeable reviewDecision
+          author { __typename login avatarUrl url }
+          comments { totalCount }
+          labels(first: 6) { nodes { name color } }
+          commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+        }
+      }
+    }
+  }
+`
+
+function review(decision: string, draft: boolean): ReviewState {
+  if (draft) return 'none'
+  switch (decision) {
+    case 'APPROVED':
+      return 'approved'
+    case 'CHANGES_REQUESTED':
+      return 'changes'
+    case 'REVIEW_REQUIRED':
+      return 'required'
+    default:
+      return 'none'
+  }
+}
+
+export function graphPulls(data: unknown, key: string): Pull[] {
+  const nodes = list(obj(obj(obj(data)['repository'])['pullRequests'])['nodes'])
+  return nodes.map((value) => {
+    const pull = obj(value)
+    const draft = pull['isDraft'] === true
+    const last = obj(list(obj(pull['commits'])['nodes'])[0])
+    const labels: Label[] = list(obj(pull['labels'])['nodes']).map((label) => ({ name: str(obj(label)['name']), color: str(obj(label)['color']) }))
+    return {
+      repo: key,
+      number: int(pull['number']),
+      title: str(pull['title']),
+      url: str(pull['url']),
+      author: graphPerson(pull['author']),
+      draft,
+      createdAt: str(pull['createdAt']),
+      updatedAt: str(pull['updatedAt']),
+      head: str(pull['headRefName']),
+      base: str(pull['baseRefName']),
+      review: review(str(pull['reviewDecision']), draft),
+      checks: rollupState(str(obj(obj(last['commit'])['statusCheckRollup'])['state']) || null),
+      mergeable: pull['mergeable'] === 'CONFLICTING' ? false : pull['mergeable'] === 'MERGEABLE' ? true : null,
+      additions: int(pull['additions']),
+      deletions: int(pull['deletions']),
+      comments: int(obj(pull['comments'])['totalCount']),
+      labels,
+    }
+  })
+}
+
+/** A pull request from a search result: what the queues carry (SPECS §5.2). Checks and reviews are not in a search answer. */
+export function searchPull(value: unknown): Pull | null {
+  const item = obj(value)
+  const match = /repos\/([^/]+)\/([^/]+)$/.exec(str(item['repository_url']))
+  if (match === null || item['pull_request'] === undefined) return null
+  const key = repoKey(match[1] ?? '', match[2] ?? '')
+  return {
+    repo: key,
+    number: int(item['number']),
+    title: str(item['title']),
+    url: str(item['html_url']),
+    author: restPerson(item['user']),
+    draft: item['draft'] === true,
+    createdAt: str(item['created_at']),
+    updatedAt: str(item['updated_at']),
+    head: '',
+    base: '',
+    review: 'none',
+    checks: 'never',
+    mergeable: null,
+    additions: 0,
+    deletions: 0,
+    comments: int(item['comments']),
+    labels: list(item['labels']).map((label) => ({ name: str(obj(label)['name']), color: str(obj(label)['color']) })),
+  }
+}
+
+// ---- Actions ---------------------------------------------------------------
+
+export function restRuns(value: unknown): Run[] {
+  return list(obj(value)['workflow_runs']).map((item) => {
+    const run = obj(item)
+    return {
+      id: int(run['id']),
+      workflowId: int(run['workflow_id']),
+      name: str(run['name']),
+      title: str(run['display_title'], str(obj(run['head_commit'])['message']).split('\n')[0] ?? ''),
+      number: int(run['run_number']),
+      attempt: int(run['run_attempt'], 1),
+      state: runState(str(run['status']) || null, str(run['conclusion']) || null),
+      event: str(run['event']),
+      branch: str(run['head_branch']),
+      sha: str(run['head_sha']),
+      actor: restPerson(run['triggering_actor'] ?? run['actor']),
+      createdAt: str(run['created_at']),
+      updatedAt: str(run['updated_at']),
+      startedAt: str(run['run_started_at'], str(run['created_at'])),
+      url: str(run['html_url']),
+      jobs: null,
+    }
+  })
+}
+
+export function restJobs(value: unknown): { done: number; total: number; failed: number } {
+  const jobs = list(obj(value)['jobs']).map(obj)
+  return {
+    total: jobs.length,
+    done: jobs.filter((job) => job['status'] === 'completed').length,
+    failed: jobs.filter((job) => job['conclusion'] === 'failure' || job['conclusion'] === 'timed_out').length,
+  }
+}
+
+export function restWorkflows(value: unknown, repoUrl: string): Workflow[] {
+  return list(obj(value)['workflows']).map((item) => {
+    const flow = obj(item)
+    const path = str(flow['path'])
+    const file = path.split('/').pop() ?? ''
+    return {
+      id: int(flow['id']),
+      name: str(flow['name'], file),
+      path,
+      url: path.startsWith('.github/workflows/') ? `${repoUrl}/actions/workflows/${file}` : str(flow['html_url'], `${repoUrl}/actions`),
+      active: flow['state'] === 'active',
+    }
+  })
+}
