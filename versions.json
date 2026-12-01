@@ -1,6 +1,13 @@
 {
-  "latest": "f749c50",
+  "latest": "64d9670",
   "versions": [
+    {
+      "commit": "64d9670",
+      "version": "0.1.0",
+      "date": "2026-12-01T20:48:51+01:00",
+      "subject": "Step 2: the board by hand, metarepos, Triage and Health, updates in place (#2)",
+      "tag": ""
+    },
     {
       "commit": "f749c50",
       "version": "0.1.0",
