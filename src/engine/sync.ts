@@ -20,12 +20,14 @@
  * right; the view rebuilds one card.
  */
 
-import type { Budget, Change, ConfigPatch, EngineStatus, Layout, Person, Queues, Repo, RepoState, Snapshot } from '../model'
+import type { Budget, Change, ConfigPatch, EngineStatus, Graph, Layout, PackageInfo, Person, Pull, Queues, Repo, RepoState, Snapshot } from '../model'
 import { REPO_KEY, activityOf, emptyState, repoKey } from '../model'
 import { normalizeLayout } from '../layout'
 import { applyChange, emptySnapshot, type EngineClient } from './client'
 import { GitHub, GitHubError, type Resource } from './github'
-import { PULLS_QUERY, REFS_QUERY, graphBranches, graphPulls, restJobs, restPerson, restRepo, restRuns, restWorkflows, searchPull } from './map'
+import type { HistoryStore } from './history'
+import { INFO_QUERY, PULLS_QUERY, REFS_QUERY, graphBranches, graphInfo, graphPulls, restJobs, restPerson, restRepo, restRuns, restWorkflows, searchPull } from './map'
+import { Registries } from './registries'
 import { budgetFactor, nextDue, tierOf, type Part } from './schedule'
 import { isMoving } from './states'
 
@@ -48,6 +50,10 @@ export interface EngineOptions {
   log?(message: string): void
   /** Keep a changed configuration: the host writes the file (node/start.ts). */
   persist?(config: Config, layout: Layout): void
+  /** The history-only clones the Tree column draws from (SPECS §3.6); none, and the column says why. */
+  history?: HistoryStore
+  /** The package registries (SPECS §3.5); made with {@link fetch} when not given. */
+  registries?: Registries
 }
 
 const SECOND = 1000
@@ -58,8 +64,22 @@ const CONCURRENCY = 4
 const PARTS: Part[] = ['branches', 'pulls', 'runs', 'jobs', 'workflows']
 const BRANCHES = 12
 const HISTORY = 10
+const HOUR = 60 * MINUTE
+/** How many commits of the selected repository's history are drawn. */
+const GRAPH_COMMITS = 300
+/** A selection held this long is cloned or fetched: walking the board with `j` clones nothing on the way. */
+const GRAPH_AFTER = 400
+/** A failed read of a repository's info is tried again after this long. */
+const INFO_RETRY = 10 * MINUTE
+/** How often the registries are asked about a repository's packages, by how lately it moved; the selected one, a quarter of an hour. */
+const PACKAGES_EVERY = { hot: HOUR, active: HOUR, warm: 6 * HOUR, cold: 6 * HOUR, focused: 15 * MINUTE }
+/** Registry requests at once: other services, asked politely. */
+const REGISTRY_AT_ONCE = 2
 
-const id = (key: string, part: Part): string => `${key}\u0000${part}`
+/** Everything the engine reads about a repository on a clock: GitHub's parts, its info, its packages. */
+type Task = Part | 'info' | 'packages'
+
+const id = (key: string, part: Task): string => `${key}\u0000${part}`
 
 export class GitHubEngine implements EngineClient {
   readonly source = 'github' as const
@@ -72,7 +92,18 @@ export class GitHubEngine implements EngineClient {
   /** Repositories whose commits' or pull requests' checks moved with a run. */
   private readonly stale = { branches: new Set<string>(), pulls: new Set<string>() }
   private readonly ownerKinds = new Map<string, 'org' | 'user'>()
+  private readonly registries: Registries
   private running = 0
+  private registryRunning = 0
+  /**
+   * The selected repository's history: a read waiting for the selection to
+   * settle, the repositories being read — each on its own, so a long first
+   * clone does not hold up the next selection — and those asked for again
+   * while being read.
+   */
+  private graphTimer: ReturnType<typeof setTimeout> | null = null
+  private readonly graphReading = new Set<string>()
+  private readonly graphOwed = new Set<string>()
   private timer: ReturnType<typeof setInterval> | null = null
   private focused: string | null = null
   private discoveredAt = 0
@@ -90,6 +121,7 @@ export class GitHubEngine implements EngineClient {
 
   constructor(private readonly options: EngineOptions) {
     this.github = new GitHub({ token: options.token, ...(options.fetch === undefined ? {} : { fetch: options.fetch }), onRate: (resource, budget) => this.onRate(resource, budget) })
+    this.registries = options.registries ?? new Registries(options.fetch === undefined ? {} : { fetch: options.fetch })
     const empty = emptySnapshot('github')
     this.state = {
       ...empty,
@@ -155,18 +187,21 @@ export class GitHubEngine implements EngineClient {
 
   refresh(key?: string): void {
     const keys = key === undefined ? this.state.repos.map((state) => state.repo.key) : [key]
-    for (const each of keys) for (const part of PARTS) this.last.set(id(each, part), 0)
+    for (const each of keys) for (const part of [...PARTS, 'packages'] as Task[]) this.last.set(id(each, part), 0)
     if (key === undefined) {
       this.discoveredAt = 0
       this.queuesAt = 0
       if (this.pausedUntil !== Number.POSITIVE_INFINITY) this.pausedUntil = 0
     }
+    if (this.focused !== null && keys.includes(this.focused)) this.followGraph(false)
   }
 
   focus(key: string | null): void {
+    const moved = key !== this.focused
     this.focused = key
     if (key !== null) for (const part of ['runs', 'jobs'] as Part[]) this.last.set(id(key, part), 0)
     this.setStatus({})
+    if (moved) this.followGraph(true)
   }
 
   // ---- publishing -----------------------------------------------------------
@@ -283,9 +318,26 @@ export class GitHubEngine implements EngineClient {
       if (this.running >= CONCURRENCY) break
       void this.run(task.key, task.part)
     }
+
+    // Then, with what concurrency is left, what is read on change rather than
+    // on a clock: a repository's info, once it was pushed to since it was
+    // read (SPECS §3.2); and, on a slow clock of their own, its packages.
+    const later = [...this.state.repos].sort((a, b) => (a.repo.key === this.focused ? -1 : b.repo.key === this.focused ? 1 : a.activity < b.activity ? 1 : a.activity > b.activity ? -1 : 0))
+    for (const state of later) {
+      const key = state.repo.key
+      if (this.running < CONCURRENCY && !this.busy.has(id(key, 'info')) && (state.info === null || state.info.pushedAt !== state.repo.pushedAt)) {
+        const last = this.last.get(id(key, 'info')) ?? 0
+        if (last === 0 || now - last >= INFO_RETRY) void this.run(key, 'info')
+      }
+      if (this.registryRunning < REGISTRY_AT_ONCE && state.info !== null && state.info.packages.length > 0 && !this.busy.has(id(key, 'packages'))) {
+        const last = this.last.get(id(key, 'packages')) ?? 0
+        const every = key === this.focused ? PACKAGES_EVERY.focused : PACKAGES_EVERY[tierOf(state, now, false)]
+        if (last === 0 || now - last >= every) void this.runPackages(key)
+      }
+    }
   }
 
-  private async run(key: string, part: Part): Promise<void> {
+  private async run(key: string, part: Part | 'info'): Promise<void> {
     const which = id(key, part)
     this.busy.add(which)
     this.running += 1
@@ -295,14 +347,33 @@ export class GitHubEngine implements EngineClient {
       else if (part === 'pulls') await this.pulls(key)
       else if (part === 'runs') await this.runs(key)
       else if (part === 'jobs') await this.jobs(key)
+      else if (part === 'info') await this.info(key)
       else await this.workflows(key)
       this.synced()
-      this.clearProblem(key, part)
+      // The info is read again on the next push, not on a clock: only a
+      // failure holds it back, for INFO_RETRY.
+      if (part === 'info') this.last.set(which, 0)
+      else this.clearProblem(key, part)
     } catch (error) {
-      this.fail(error, key, part)
+      if (part === 'info') this.infoFailed(error, key)
+      else this.fail(error, key, part)
     } finally {
       this.busy.delete(which)
       this.running -= 1
+    }
+  }
+
+  /** The packages of one repository, from the registries: not GitHub, so on a budget of their own. */
+  private async runPackages(key: string): Promise<void> {
+    const which = id(key, 'packages')
+    this.busy.add(which)
+    this.registryRunning += 1
+    this.last.set(which, Date.now())
+    try {
+      await this.packages(key)
+    } finally {
+      this.busy.delete(which)
+      this.registryRunning -= 1
     }
   }
 
@@ -406,6 +477,9 @@ export class GitHubEngine implements EngineClient {
         if (JSON.stringify(merged) !== JSON.stringify(held.repo)) this.update(repo.key, (state) => ({ ...state, repo: merged }))
       }
       for (const state of this.state.repos) if (!keys.has(state.repo.key)) this.publish({ type: 'drop', key: state.repo.key })
+      // A selection made before its repository was known — a reload on
+      // `#commits/owner/name` — has its history read now.
+      if (this.focused !== null && keys.has(this.focused) && this.state.graph === null) this.followGraph(true)
       this.discoveredAt = Date.now()
       this.trouble.owners = refused.length === 0 ? '' : `Could not list the repositories of ${refused.join('; ')}.`
       this.setStatus({ owners, me, lastSync: new Date().toISOString() })
@@ -476,6 +550,8 @@ export class GitHubEngine implements EngineClient {
       branches: branches.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0)),
       loaded: { ...current.loaded, branches: true },
     }))
+    // The branches moved: the selected repository's history is fetched again.
+    if (key === this.focused && state.loaded.branches) this.followGraph(false)
   }
 
   private async pulls(key: string): Promise<void> {
@@ -488,7 +564,136 @@ export class GitHubEngine implements EngineClient {
     // Asked even when nothing is open: the list emptying is a pull request
     // closing, and the closed ones are drawn too (SPECS §5.2).
     const { open, closed } = graphPulls(await this.github.graphql<unknown>(PULLS_QUERY, { owner, name }), key)
+    const heads = (pulls: Pull[]): string => pulls.map((pull) => pull.number).join(',')
     this.update(key, (current) => ({ ...current, pulls: open, closed, loaded: { ...current.loaded, pulls: true } }))
+    // A pull request opened or closed: its head joins or leaves the history.
+    if (key === this.focused && state.loaded.pulls && heads(open) !== heads(state.pulls)) this.followGraph(false)
+  }
+
+  /** What GitHub says beyond the activity, and which packages the files name (SPECS §3.2, §3.5). */
+  private async info(key: string): Promise<void> {
+    const state = this.get(key)
+    if (state === undefined) return
+    const [owner, name] = key.split('/')
+    const info = graphInfo(await this.github.graphql<unknown>(INFO_QUERY, { owner, name }), state.repo)
+    const before = JSON.stringify(state.info?.packages ?? [])
+    this.update(key, (current) => ({
+      ...current,
+      info,
+      // Packages the files no longer name are let go; new ones are asked about now.
+      packages: current.packages.filter((known) => info.packages.some((ref) => ref.registry === known.registry && ref.name === known.name)),
+      problems: current.problems.filter((line) => !line.startsWith('The facts')),
+    }))
+    if (JSON.stringify(info.packages) !== before) this.last.set(id(key, 'packages'), 0)
+  }
+
+  private infoFailed(error: unknown, key: string): void {
+    const problem = error instanceof GitHubError ? error : new GitHubError(error instanceof Error ? error.message : String(error), -1)
+    // A refused token, the budget or the network are the engine's to handle;
+    // anything else costs this repository its facts until the retry.
+    if (problem.isAuth || problem.isRateLimit || problem.isOffline) {
+      this.fail(error, key, 'branches')
+      return
+    }
+    this.options.log?.(`${key} info: ${problem.message}`)
+    this.update(key, (current) => ({ ...current, problems: [...current.problems.filter((line) => !line.startsWith('The facts')), `The facts could not be read: ${problem.message}`] }))
+  }
+
+  /** What the registries say of the packages the repository's files name. */
+  private async packages(key: string): Promise<void> {
+    const state = this.get(key)
+    if (state?.info === null || state?.info === undefined) return
+    const found: PackageInfo[] = []
+    for (const ref of state.info.packages) {
+      const before = state.packages.find((known) => known.registry === ref.registry && known.name === ref.name)
+      try {
+        const info = await this.registries.read(ref)
+        if (info !== null) found.push(info)
+      } catch (error) {
+        // A registry that cannot be reached keeps what it said last, and says so.
+        const message = error instanceof Error ? error.message : String(error)
+        this.options.log?.(`${key} ${ref.registry} ${ref.name}: ${message}`)
+        if (before !== undefined) found.push({ ...before, problem: `Could not be asked again: ${message}` })
+      }
+    }
+    const order = { pypi: 0, bioconductor: 1, bioconda: 2 }
+    found.sort((a, b) => order[a.registry] - order[b.registry])
+    if (JSON.stringify(found.map((each) => ({ ...each, checkedAt: '' }))) === JSON.stringify(state.packages.map((each) => ({ ...each, checkedAt: '' })))) return
+    this.update(key, (current) => ({ ...current, packages: found }))
+  }
+
+  // ---- the history (SPECS §3.6) ---------------------------------------------------
+
+  /**
+   * Read the selected repository's history: after a moment when the
+   * selection just changed (so that walking the board clones nothing on the
+   * way), at once when it moved. A new selection is said at once, so the
+   * column never shows another repository's history.
+   */
+  private followGraph(selected: boolean): void {
+    const key = this.focused
+    if (key === null || this.get(key) === undefined) {
+      if (this.state.graph !== null) this.publish({ type: 'graph', graph: null })
+      return
+    }
+    if (selected && this.state.graph?.key !== key) {
+      this.publish({ type: 'graph', graph: { key, state: 'fetching', message: 'Reading the history…', commits: [], truncated: false, progress: null, fetchedAt: null } })
+    }
+    if (this.graphTimer !== null) clearTimeout(this.graphTimer)
+    this.graphTimer = setTimeout(
+      () => {
+        this.graphTimer = null
+        void this.readGraph(key)
+      },
+      selected ? GRAPH_AFTER : 0,
+    )
+  }
+
+  private publishGraph(graph: Graph): void {
+    if (this.focused === graph.key) this.publish({ type: 'graph', graph })
+  }
+
+  private async readGraph(key: string): Promise<void> {
+    if (this.focused !== key) return
+    if (this.graphReading.has(key)) {
+      this.graphOwed.add(key)
+      return
+    }
+    this.graphReading.add(key)
+    const previous = this.state.graph?.key === key ? this.state.graph : null
+    const base: Graph = { key, state: 'fetching', message: '', commits: previous?.commits ?? [], truncated: previous?.truncated ?? false, progress: null, fetchedAt: previous?.fetchedAt ?? null }
+    try {
+      const history = this.options.history
+      const reason = history === undefined ? 'This engine keeps no history.' : await history.available()
+      if (history === undefined || reason !== null) {
+        this.publishGraph({ ...base, state: 'unavailable', message: reason ?? '' })
+        return
+      }
+      const state = this.get(key)
+      if (state === undefined) return
+      const cloned = await history.has(key)
+      const reading: Graph = cloned ? { ...base, state: 'fetching', message: 'Bringing the history up to date…' } : { ...base, state: 'cloning', message: `Cloning the history of ${key} — its commits only, once.` }
+      this.publishGraph(reading)
+      let shown = -1
+      const answer = await history.read(key, {
+        pulls: state.pulls.map((pull) => pull.number),
+        limit: GRAPH_COMMITS,
+        progress: (fraction) => {
+          // git says how far every few milliseconds; the page hears it every tenth.
+          const step = fraction === null ? -1 : Math.floor(fraction * 10)
+          if (step === shown) return
+          shown = step
+          this.publishGraph({ ...reading, progress: fraction })
+        },
+      })
+      this.publishGraph({ key, state: 'ready', message: '', commits: answer.commits, truncated: answer.truncated, progress: null, fetchedAt: new Date().toISOString() })
+    } catch (error) {
+      this.options.log?.(`${key} history: ${error instanceof Error ? error.message : String(error)}`)
+      this.publishGraph({ ...base, state: 'failed', message: error instanceof Error ? error.message : String(error) })
+    } finally {
+      this.graphReading.delete(key)
+      if (this.graphOwed.delete(key) && this.focused === key) void this.readGraph(key)
+    }
   }
 
   private async runs(key: string): Promise<void> {

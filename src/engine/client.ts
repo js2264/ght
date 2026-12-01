@@ -56,7 +56,7 @@ export function emptyStatus(source: 'github' | 'demo'): EngineStatus {
 }
 
 export function emptySnapshot(source: 'github' | 'demo'): Snapshot {
-  return { status: emptyStatus(source), repos: [], queues: EMPTY_QUEUES, layout: DEFAULT_LAYOUT }
+  return { status: emptyStatus(source), repos: [], queues: EMPTY_QUEUES, layout: DEFAULT_LAYOUT, graph: null }
 }
 
 /**
@@ -77,6 +77,8 @@ export function applyChange(snapshot: Snapshot, change: Change): Snapshot {
       return { ...snapshot, queues: change.queues }
     case 'layout':
       return { ...snapshot, layout: change.layout }
+    case 'graph':
+      return { ...snapshot, graph: change.graph }
     case 'drop':
       return { ...snapshot, repos: snapshot.repos.filter((state) => state.repo.key !== change.key) }
     case 'repo':

@@ -39,6 +39,17 @@ protects is the configuration file and the address bar's `#view/owner/name`.
   replacing it, so an open dropdown, the tooltip under the pointer and a field being typed in
   survive the stream of changes a running workflow sends.
 - **The engine's GraphQL checked against GitHub's published schema** in the test suite.
+- **The history in Tree** (SPECS §3.6, §6.2): the selected repository's every branch, tag and open
+  pull request as a graph of its newest 300 commits, from a bare, history-only clone (commits
+  alone) that the engine keeps in ght's cache, cloned once and fetched after; git run with none of
+  your configuration and the token only ever in its environment.
+- **Everything about a repository in Repository** (SPECS §3.5, §6.2): its topics, homepage, licence,
+  languages, numbers and latest release from GitHub, read again only after a push; and its
+  packages as PyPI (with pypistats' downloads), Bioconductor (release and devel, their builds, years,
+  rank, downloads) and bioconda say, found from its own `pyproject.toml`, `setup.cfg`, `setup.py` or
+  `DESCRIPTION`, and asked about on a slow clock of their own, never with the GitHub token.
+- **Triage** lists failing Bioconductor builds, and releases on GitHub that PyPI or bioconda does
+  not serve yet.
 - **The demo** on recorded data, moving, for the site and the previews (SPECS §2.2).
 - **The desktop app** (SPECS §9.1): Electron 43.7.9, the engine in the main process, a sandboxed
   window on its own `app://` scheme; macOS `.dmg` and `.zip` for Apple silicon and Intel.

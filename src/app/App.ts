@@ -19,7 +19,8 @@ import { dissolve, fold, group, isMetaKey, join, leave, members, metaName, metar
 import { Board } from '../ui/board/Board'
 import type { View } from '../ui/board/filters'
 import { KEYS, type Command } from '../ui/commands'
-import { HEALTH_SORT_KEY, healthColumn, metaColumn, metaTreeColumn, readHealthSort, repositoryColumn, treeColumn, triageColumn, type HealthSort } from '../ui/columns'
+import { HEALTH_SORT_KEY, healthColumn, metaColumn, metaTreeColumn, readHealthSort, treeColumn, triageColumn, type HealthSort } from '../ui/columns'
+import { repositoryColumn } from '../ui/repository'
 import { el, isTypingTarget, link, writePref } from '../ui/dom'
 import { Drawer } from '../ui/Drawer'
 import { icon, iconButton, type IconName } from '../ui/icons'
@@ -77,6 +78,8 @@ export class App {
   private selected: string | null = null
   private paintQueued = false
   private healthSort: HealthSort = readHealthSort()
+  /** What the Tree column was last drawn from, so a change elsewhere does not draw it again. */
+  private treeDrawn: { state: RepoState | null; graph: Snapshot['graph'] } | null = null
 
   constructor(private readonly engine: EngineClient) {
     this.snapshot = engine.snapshot()
@@ -248,10 +251,18 @@ export class App {
       const shown = members(meta, snapshot.repos, snapshot.layout)
       if (this.columns.right4.isOpen) this.columns.right4.setContent(...metaColumn(meta, shown))
       if (this.columns.right3.isOpen) this.columns.right3.setContent(...metaTreeColumn(meta, shown))
+      this.treeDrawn = null
     } else {
       const state = this.selectedState()
       if (this.columns.right4.isOpen) this.columns.right4.setContent(...repositoryColumn(state, snapshot))
-      if (this.columns.right3.isOpen) this.columns.right3.setContent(...treeColumn(state))
+      // The history is hundreds of rows: drawn again only when the repository
+      // or its history changed, not on every change to anything.
+      const drawn = this.treeDrawn
+      if (!this.columns.right3.isOpen) this.treeDrawn = null
+      else if (drawn === null || drawn.state !== state || drawn.graph !== snapshot.graph) {
+        this.columns.right3.setContent(...treeColumn(state, snapshot.graph))
+        this.treeDrawn = { state, graph: snapshot.graph }
+      }
     }
     if (this.columns.left1.isOpen) this.columns.left1.setContent(...triageColumn(snapshot))
     if (this.columns.left2.isOpen) this.columns.left2.setContent(...healthColumn(snapshot, this.healthSort))

@@ -15,6 +15,9 @@ link from every name on screen to where it is on GitHub.
 - **chromosomix's window.** The board in the middle, two columns on each side — **Triage** and
   **Health** on the left, **Tree** and **Repository** on the right (`1` `2` `3` `4`) — a drawer of
   every repository by owner (`\`), a status bar, and chromokit's look.
+- **The whole story of a repository.** Tree draws its history — every branch, tag and open pull
+  request — from a clone of its commits alone that ght keeps in its cache; Repository says what
+  GitHub, PyPI, Bioconductor and bioconda say of it and of its packages.
 
 The demo, on recorded data, is at <https://js2264.github.io/ght/>.
 
@@ -23,7 +26,8 @@ The demo, on recorded data, is at <https://js2264.github.io/ght/>.
 **The desktop app (macOS).** Download the `.dmg` from the
 [latest release](https://github.com/js2264/ght/releases), drag ght to Applications, and open it
 with a right-click and **Open** the first time: it is signed ad hoc, not by an Apple developer ID.
-It needs [`gh`](https://cli.github.com), signed in:
+It needs [`gh`](https://cli.github.com), signed in, and git 2.33 or newer for the Tree column's
+history (the developer tools' git, or Homebrew's):
 
 ```bash
 brew install gh

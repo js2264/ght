@@ -81,6 +81,14 @@ const STEPS = [
     },
   },
   {
+    name: 'repository-packages',
+    hash: 'commits/js2264/HiContacts',
+    async act(page) {
+      await page.keyboard.press('3')
+      await page.locator('.panel-right-4 .packages').scrollIntoViewIfNeeded()
+    },
+  },
+  {
     name: 'drawer',
     hash: 'pulls/js2264/chromosomix',
     async act(page) {

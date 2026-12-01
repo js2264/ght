@@ -229,7 +229,7 @@ export const RIGHT_3: SidePanelSpec = {
   title: 'Tree',
   side: 'right',
   order: 1,
-  defaultWidth: 300,
+  defaultWidth: 400,
   minWidth: 240,
   maxWidth: 640,
   mark: 'git-graph',

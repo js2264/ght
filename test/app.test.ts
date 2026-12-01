@@ -254,6 +254,42 @@ describe('the window', () => {
     expect(document.querySelector('.meta-card.is-selected')?.getAttribute('data-meta')).toBe(name)
   })
 
+  it('draws the selected repository’s history in Tree: lanes, branches, pull requests, tags', async () => {
+    mount()
+    press('3', 'Digit3')
+    card('koszullab/metaTOR')?.click()
+    await frame()
+    const rows = document.querySelectorAll('.panel-right-3 .graph-row')
+    expect(rows.length).toBeGreaterThan(50)
+    expect(document.querySelectorAll('.panel-right-3 .graph-lanes path').length).toBeGreaterThan(rows.length / 2)
+    const refs = [...document.querySelectorAll<HTMLAnchorElement>('.panel-right-3 .graph-ref')].map((node) => node.textContent)
+    expect(refs).toEqual(expect.arrayContaining(['master', 'report-kit', '#413', 'v1.4.0']))
+    expect(document.querySelector<HTMLAnchorElement>('.panel-right-3 .graph-ref.is-pull')?.href).toMatch(/^https:\/\/github\.com\/koszullab\/metaTOR\/pull\/\d+$/)
+    expect(document.querySelector<HTMLAnchorElement>('.panel-right-3 .graph-subject')?.href).toMatch(/\/commit\/[0-9a-f]{40}$/)
+  })
+
+  it('says in Repository what GitHub and the registries say, and which registry is behind', async () => {
+    mount()
+    card('koszullab/metaTOR')?.click()
+    await frame()
+    const column = document.querySelector('.panel-right-4')
+    expect(column?.querySelector('.repo-topic')?.textContent).toBe('metagenomics')
+    expect([...(column?.querySelectorAll('.package-registry') ?? [])].map((node) => node.textContent)).toEqual(['PyPI', 'bioconda'])
+    expect(column?.querySelector('.package-bioconda .package-lag')?.textContent).toMatch(/GitHub released v1\.4\.0; bioconda serves 1\.3\.9/)
+    expect(column?.querySelector('.package-pypi .package-lag')).toBeNull()
+    expect(column?.querySelector('.languages-list')?.textContent).toMatch(/Python/)
+  })
+
+  it('lists failing Bioconductor builds and releases not yet published in Triage', () => {
+    mount()
+    press('1', 'Digit1')
+    const heads = [...document.querySelectorAll('.panel-left-1 .triage-section .column-card-head')].map((node) => node.textContent ?? '')
+    expect(heads.some((head) => /Bioconductor builds failing/.test(head))).toBe(true)
+    expect(heads.some((head) => /released, not yet published/.test(head))).toBe(true)
+    const titles = [...document.querySelectorAll('.panel-left-1 .pick-title')].map((node) => node.textContent ?? '')
+    expect(titles).toEqual(expect.arrayContaining([expect.stringMatching(/devel 1\.17\.0: build error/), expect.stringMatching(/v1\.4\.0 not on bioconda: it serves 1\.3\.9/)]))
+  })
+
   it('opens the settings on the comma, the lists fixed in the demo', () => {
     mount()
     press(',')

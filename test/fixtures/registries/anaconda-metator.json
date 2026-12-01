@@ -1,0 +1,17 @@
+{
+  "name": "metator",
+  "full_name": "bioconda/metator",
+  "summary": "Metagenomic binning based on Hi-C data.",
+  "home": "https://github.com/koszullab/metator",
+  "license": "GPL-3.0-or-later",
+  "html_url": "https://anaconda.org/bioconda/metator",
+  "latest_version": "1.3.9",
+  "versions": ["1.3.7", "1.3.8", "1.3.9"],
+  "conda_platforms": ["noarch"],
+  "modified_at": "2026-10-03 09:00:00.000000+00:00",
+  "files": [
+    { "version": "1.3.8", "ndownloads": 1200, "upload_time": "2026-05-04 10:20:30.000000+00:00", "basename": "noarch/metator-1.3.8-pyhdfd78af_0.tar.bz2", "labels": ["main"], "attrs": { "subdir": "noarch" } },
+    { "version": "1.3.9", "ndownloads": 340, "upload_time": "2026-10-02 08:11:03.211000+00:00", "basename": "noarch/metator-1.3.9-pyhdfd78af_0.tar.bz2", "labels": ["main"], "attrs": { "subdir": "noarch" } },
+    { "version": "1.3.9", "ndownloads": 25, "upload_time": "2026-10-03 09:00:00.000000+00:00", "basename": "noarch/metator-1.3.9-pyhdfd78af_1.tar.bz2", "labels": ["main"], "attrs": { "subdir": "noarch" } }
+  ]
+}

@@ -7,12 +7,13 @@
 
 import { validate } from '@octokit/graphql-schema'
 import { describe, expect, it } from 'vitest'
-import { PULLS_QUERY, REFS_QUERY } from '../src/engine/map'
+import { INFO_QUERY, PULLS_QUERY, REFS_QUERY } from '../src/engine/map'
 
 describe('the engine’s GraphQL', () => {
   it.each([
     ['the branches and their commits', REFS_QUERY],
     ['the open and the recently closed pull requests', PULLS_QUERY],
+    ['the facts and the package files', INFO_QUERY],
   ])('asks GitHub only what its schema has: %s', (_what, query) => {
     expect(validate(query).map(String)).toEqual([])
   })

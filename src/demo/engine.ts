@@ -14,11 +14,12 @@
  */
 
 import type { EngineClient } from '../engine/client'
-import type { Change, ConfigPatch, EngineStatus, JobState, Layout, Pull, RepoState, Run, Snapshot } from '../model'
+import type { Change, ConfigPatch, EngineStatus, Graph, JobState, Layout, Pull, RepoState, Run, Snapshot } from '../model'
 import { activityOf } from '../model'
 import { normalizeLayout } from '../layout'
 import { now } from '../clock'
 import { demoQueues, demoRepos, DEPENDABOT, OWNER, rng, sha } from './data'
+import { demoGraph } from './graph'
 
 /** Where the demo keeps the board's layout: this browser, as the site has no file to write. */
 const LAYOUT_KEY = 'ght:demo:layout'
@@ -76,6 +77,9 @@ export class DemoEngine implements EngineClient {
   private timer: ReturnType<typeof setInterval> | null = null
   private ticks = 0
   private focused: string | null = null
+  private graphTimer: ReturnType<typeof setTimeout> | null = null
+  /** The repositories whose made-up history was "cloned" already, this visit. */
+  private readonly cloned = new Set<string>()
   private nextPull = 900
 
   constructor(private readonly options: DemoOptions = {}) {
@@ -89,6 +93,7 @@ export class DemoEngine implements EngineClient {
       // A still demo is a picture, and a picture must not depend on what an
       // earlier visit to this browser arranged.
       layout: readLayout(options.still === true),
+      graph: null,
     }
   }
 
@@ -132,8 +137,45 @@ export class DemoEngine implements EngineClient {
   }
 
   focus(key: string | null): void {
+    const moved = key !== this.focused
     this.focused = key
     this.publish({ type: 'status', status: this.status(this.state.repos, now()) })
+    if (moved) this.followGraph()
+  }
+
+  /**
+   * The selected repository's history, made up (src/demo/graph.ts). A still
+   * demo draws it at once; a moving one clones it first, the first time, the
+   * way the desktop app does, so the column's every state is seen.
+   */
+  private followGraph(): void {
+    if (this.graphTimer !== null) clearTimeout(this.graphTimer)
+    this.graphTimer = null
+    const key = this.focused
+    const state = key === null ? undefined : this.state.repos.find((each) => each.repo.key === key)
+    if (key === null || state === undefined) {
+      if (this.state.graph !== null) this.publish({ type: 'graph', graph: null })
+      return
+    }
+    const { commits, truncated } = demoGraph(state)
+    const ready: Graph = { key, state: 'ready', message: '', commits, truncated, progress: null, fetchedAt: new Date(now()).toISOString() }
+    if (this.options.still === true || this.cloned.has(key)) {
+      this.publish({ type: 'graph', graph: ready })
+      return
+    }
+    const steps = [0, 0.18, 0.46, 0.83, 1]
+    const step = (index: number): void => {
+      if (this.focused !== key) return
+      const progress = steps[index]
+      if (progress === undefined) {
+        this.cloned.add(key)
+        this.publish({ type: 'graph', graph: ready })
+        return
+      }
+      this.publish({ type: 'graph', graph: { ...ready, state: 'cloning', message: `Cloning the history of ${key} — its commits only, once.`, commits: [], progress } })
+      this.graphTimer = setTimeout(() => step(index + 1), 260)
+    }
+    step(0)
   }
 
   private status(repos: RepoState[], at: number): EngineStatus {
@@ -171,6 +213,9 @@ export class DemoEngine implements EngineClient {
         break
       case 'layout':
         this.state = { ...this.state, layout: change.layout }
+        break
+      case 'graph':
+        this.state = { ...this.state, graph: change.graph }
         break
       default:
         break

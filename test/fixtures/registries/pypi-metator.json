@@ -1,0 +1,65 @@
+{
+ "info": {
+  "name": "metator",
+  "version": "1.4.0",
+  "summary": "A pipeline for binning metagenomic datasets from metaHiC data.",
+  "requires_python": ">=3.10",
+  "package_url": "https://pypi.org/project/metator/",
+  "project_url": "https://pypi.org/project/metator/",
+  "release_url": "https://pypi.org/project/metator/1.4.0/",
+  "project_urls": {
+   "changelog": "https://github.com/koszullab/metaTOR/blob/master/CHANGELOG.md",
+   "documentation": "https://github.com/koszullab/metator",
+   "homepage": "https://github.com/koszullab/metator",
+   "repository": "https://github.com/koszullab/metator"
+  },
+  "license": "GNU General Public License v3 (GPLv3)",
+  "yanked": false
+ },
+ "last_serial": 43780406,
+ "releases": {
+  "1.3.8": [
+   {
+    "filename": "metator-1.3.8-py3-none-any.whl",
+    "upload_time_iso_8601": "2025-03-01T00:15:16.935739Z"
+   },
+   {
+    "filename": "metator-1.3.8.tar.gz",
+    "upload_time_iso_8601": "2025-03-01T00:15:23.129246Z"
+   }
+  ],
+  "1.3.9": [
+   {
+    "filename": "metator-1.3.9-py3-none-any.whl",
+    "upload_time_iso_8601": "2025-03-18T12:30:07.210070Z"
+   },
+   {
+    "filename": "metator-1.3.9.tar.gz",
+    "upload_time_iso_8601": "2025-03-18T12:30:12.136948Z"
+   }
+  ],
+  "1.4.0": [
+   {
+    "filename": "metator-1.4.0-py3-none-any.whl",
+    "upload_time_iso_8601": "2026-11-17T11:52:55.066376Z"
+   },
+   {
+    "filename": "metator-1.4.0.tar.gz",
+    "upload_time_iso_8601": "2026-11-17T11:52:56.382115Z"
+   }
+  ]
+ },
+ "urls": [
+  {
+   "filename": "metator-1.4.0-py3-none-any.whl",
+   "upload_time_iso_8601": "2026-11-17T11:52:55.066376Z",
+   "packagetype": "bdist_wheel"
+  },
+  {
+   "filename": "metator-1.4.0.tar.gz",
+   "upload_time_iso_8601": "2026-11-17T11:52:56.382115Z",
+   "packagetype": "sdist"
+  }
+ ],
+ "vulnerabilities": []
+}

@@ -35,7 +35,7 @@ function run(file: string, args: string[], timeout = 10_000): Promise<string> {
   })
 }
 
-async function executable(path: string): Promise<boolean> {
+export async function executable(path: string): Promise<boolean> {
   try {
     await access(path, constants.X_OK)
     return true
@@ -44,8 +44,13 @@ async function executable(path: string): Promise<boolean> {
   }
 }
 
-/** Where `gh` is, or `null`. */
-export async function findGh(): Promise<string | null> {
+/**
+ * Where a command-line tool is, or `null`: on the PATH, then where Homebrew
+ * and the usual installers put it, then where a login shell finds it. `skip`
+ * leaves out a path that must not be run, such as macOS's stand-in for git
+ * that asks to install the developer tools.
+ */
+export async function findTool(name: string, skip: (path: string) => boolean = () => false): Promise<string | null> {
   const home = homedir()
   const dirs = [
     ...(process.env.PATH ?? '').split(delimiter),
@@ -57,18 +62,23 @@ export async function findGh(): Promise<string | null> {
     join(home, 'bin'),
   ].filter((dir) => dir !== '')
   for (const dir of [...new Set(dirs)]) {
-    const candidate = join(dir, process.platform === 'win32' ? 'gh.exe' : 'gh')
-    if (await executable(candidate)) return candidate
+    const candidate = join(dir, process.platform === 'win32' ? `${name}.exe` : name)
+    if (!skip(candidate) && (await executable(candidate))) return candidate
   }
   // A login shell knows the PATH a terminal has.
   const shell = process.env.SHELL ?? (process.platform === 'darwin' ? '/bin/zsh' : '/bin/sh')
   try {
-    const found = (await run(shell, ['-lc', 'command -v gh'], 5000)).split('\n').pop()?.trim() ?? ''
-    if (found !== '' && (await executable(found))) return found
+    const found = (await run(shell, ['-lc', `command -v ${name}`], 5000)).split('\n').pop()?.trim() ?? ''
+    if (found !== '' && !skip(found) && (await executable(found))) return found
   } catch {
-    /* no shell, or no gh on its PATH either */
+    /* no shell, or no such tool on its PATH either */
   }
   return null
+}
+
+/** Where `gh` is, or `null`. */
+export function findGh(): Promise<string | null> {
+  return findTool('gh')
 }
 
 export async function readToken(): Promise<TokenAnswer> {

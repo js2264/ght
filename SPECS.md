@@ -27,9 +27,10 @@ and CHANGELOG.md's Unreleased list, in the same commit (CLAUDE.md).
 ## 2. Sources
 
 What the views draw is a `Snapshot` (`src/model.ts`): the engine's status, a `RepoState` per
-repository, the two queues, and the board as the reader arranged it (§5.5). After the first
-snapshot, changes arrive one at a time — a repository's state replaced whole, a repository dropped,
-the queues, the status, the arrangement — and the page applies them to its copy
+repository, the two queues, the board as the reader arranged it (§5.5), and the selected
+repository's history (§3.6). After the first snapshot, changes arrive one at a time — a
+repository's state replaced whole, a repository dropped, the queues, the status, the arrangement,
+the history — and the page applies them to its copy
 (`src/engine/client.ts`). The views cannot tell where the data came from.
 
 The page sends back three things: a refresh, the selection (§3.3), and a change to the
@@ -54,7 +55,10 @@ runs tick through their jobs and finish, pushes land and start workflows, Depend
 requests, reviews arrive. The status bar and About say it is sample data. No private repository is
 named, because the demo is published, and no avatar is fetched. The demo's arrangement opens with
 two metarepos, one open and one folded, and what the reader arranges is kept in the browser; its
-owners and repositories are fixed.
+owners and repositories are fixed. Its repositories' facts, packages and histories are made up too
+(`src/demo/facts.ts`, `src/demo/graph.ts`): versions, downloads and builds are sample numbers, and
+a history agrees with its card — the default branch's newest commits, each branch forked as far
+back as it is behind, each open pull request at its branch's head.
 
 `?still` stops the simulation and `?now=<ISO>` fixes the clock, so a picture comes out the same
 twice (`scripts/ui-gallery.mjs`).
@@ -89,13 +93,15 @@ What each part polls:
 | runs | `/repos/{o}/{r}/actions/runs` | — the list is the data |
 | jobs | `/repos/{o}/{r}/actions/runs/{id}/jobs`, for a running run | — |
 | workflows | `/repos/{o}/{r}/actions/workflows` | — |
+| info | — | GraphQL, once the repository was pushed to since it was last read (discovery's list carries `pushed_at`): its topics, licence, languages, counts, latest release, and the files that name its packages (§3.5) |
 
 A run that starts or finishes marks its repository's commits and pull requests stale, because their
 check rollups moved with it; a detail that failed to be read stays owed, so a following free 304
 does not hide it. Every response's rate headers keep the budget current without asking.
 
 Discovery lists each owner's repositories every ten minutes; the queues (§5.2) are two searches
-every two minutes. Four requests run at once at most.
+every two minutes. Four requests run at once at most; a repository's info is read with what that
+leaves, after the parts above.
 
 ### 3.3 The cadence
 
@@ -152,6 +158,54 @@ the owners are listed again, and what is no longer tracked leaves the board.
 `--owner` and `GHT_OWNERS` override the owners for one run (the file keeps its own). An owner that
 cannot be listed — an organisation restricting what an OAuth app may see — costs that owner's cards
 and a line in the status, not the others'.
+
+### 3.5 The registries
+
+What PyPI, Bioconductor and bioconda say of the packages a repository publishes
+(`src/engine/registries.ts`), for the Repository column and Triage (§6.2).
+
+**Which packages** a repository's own files say (`src/engine/packages.ts`): a Python project's
+name in `pyproject.toml` (`[project]`, or `[tool.poetry]`), `setup.cfg` or `setup.py`; an R
+package's in `DESCRIPTION`, a Bioconductor one when it has `biocViews`. Each is looked for on its
+registry and on bioconda, under the name bioconda gives it (the Python name in lower case,
+`bioconductor-<name>`); a registry that does not have it answers 404 and the package is not shown.
+A fork publishes nothing of its own.
+
+| registry | what is read | from |
+| --- | --- | --- |
+| PyPI | the latest version, when it was uploaded, the Pythons it installs on; the last 30 days' downloads | `pypi.org/pypi/<name>/json`; `pypistats.org/api/packages/<name>/recent` |
+| Bioconductor | the release and devel versions, each one's build, the years in Bioconductor, the rank by downloads, the last whole month's downloads | the build indexes (`checkResults/{release,devel}/bioc-LATEST/meat-index.dcf`), the badges under `bioconductor.org/shields/`, `packages/stats/bioc/<name>/<name>_stats.tab` |
+| bioconda | the latest version, when it was first uploaded, every build's downloads | `api.anaconda.org/package/bioconda/<name>` |
+
+Read by the engine, never by the page, and never with GitHub's token. Every request is
+conditional where the registry allows it, and an answer is parsed once. Each repository's packages
+are asked about every hour while it is active, every six hours when it is quiet, every quarter of
+an hour while it is selected, at once when its files name a new one, and on a refresh; two requests
+at most at once. A registry that cannot be reached keeps what it said last, and says so.
+
+### 3.6 The history
+
+The Tree column draws the selected repository's whole history (§6.2) from a clone of its own that
+the engine keeps (`node/history.ts`): **bare and history-only** (`git clone --bare
+--filter=tree:0` — commits, no file and no directory, a few megabytes for years of history), in
+ght's cache directory (`~/Library/Caches/ght/history` on a Mac, `$XDG_CACHE_HOME/ght` elsewhere,
+`GHT_CACHE` to move it), never in a working copy of the reader's.
+
+- **When.** A repository is cloned the first time it is selected and has stayed selected for 0.4 s
+  (walking the board with `j` clones nothing on the way), fetched every time after, again when its
+  branches or its open pull requests move while it is selected, and on a refresh. Each repository
+  is read on its own; git runs twice at once at most.
+- **What.** Its branches, its tags and the heads of its open pull requests (`refs/pull/<n>/head`),
+  those of closed ones let go; the newest 300 commits over all of them, read with `git rev-list
+  --all --date-order` (which, unlike `git log`, reads no tree), and the refs with `git
+  for-each-ref`.
+- **How git runs.** Found like `gh` (§3.1) — on a Mac never through the stand-in `/usr/bin/git`
+  that asks to install the developer tools — and 2.33 or newer. With nothing of the user's
+  configuration (no global or system file: a `url.insteadOf` there could turn the URL into SSH),
+  no prompt, no credential helper, no lazy fetch. The token goes to github.com only, as an HTTP
+  header set in git's environment: never on a command line, never written into the clone.
+- **What the page sees.** The history as plain data (`Graph`, `src/model.ts`): `cloning` with how
+  far, `fetching` with the commits already read, `ready`, or `failed` and `unavailable` with why.
 
 ## 4. Repositories
 
@@ -279,19 +333,29 @@ again; resized by the inner edge, a double-click putting the default back; fold 
 preferences.
 
 - **1 — Triage**: what needs you, across the board, in lists to work down: *failing on the default
-  branch* (the latest run of a workflow there failed); *reviews asked of you*, anywhere on GitHub;
-  *changes requested on yours*; *yours, ready to merge* (approved, green, no conflict); *Dependabot,
-  green* (a press of merge each); *gone quiet* (your pull requests, and branches ahead of the default
-  one, untouched for a month). A list with nothing in it is not drawn; with none, the column says
-  nothing needs you.
+  branch* (the latest run of a workflow there failed); *Bioconductor builds failing* (release or
+  devel, in error or out of time); *reviews asked of you*, anywhere on GitHub; *changes requested on
+  yours*; *yours, ready to merge* (approved, green, no conflict); *Dependabot, green* (a press of
+  merge each); *released, not yet published* (a release on GitHub more than a day old whose version
+  PyPI or bioconda does not serve yet); *gone quiet* (your pull requests, and branches ahead of the
+  default one, untouched for a month). A list with nothing in it is not drawn; with none, the column
+  says nothing needs you.
 - **2 — Health**: every repository on the board on one line — its default branch's state, its open
   pull requests by people and by bots, its running workflows, its age — worst first, by name or most
   recent first, over a count of failing, running and passing, and of what is off the board.
-- **3 — Tree**: the selected repository's branches against the default one; for a metarepo, its
-  members' default branches as one timeline. Step 3 makes it the full commit graph.
-- **4 — Repository**: the selected repository at a glance, and the way to each part of it on GitHub;
-  for a metarepo, its summary and its members. Step 3 makes it everything GitHub, PyPI, Bioconductor
-  and bioconda say.
+- **3 — Tree**: the selected repository's history as a graph (§3.6): a row per commit, newest
+  first — what points at it as chips (the default branch first, then the other branches, pull
+  requests and tags, two at most and a count of the rest), its checks' ring where the engine read
+  them, its subject, who and when — and the lanes beside them, a lane's colour one of the plot
+  series. Every chip and subject links to GitHub. While a first clone runs, its progress over the
+  branches as the cards read them; where there is no git, or a clone failed, why. For a metarepo,
+  its members' default branches as one timeline.
+- **4 — Repository**: everything ght knows of the selected repository — its description, homepage
+  and topics; its default branch, health, visibility, licence, age and size; its stars, watchers,
+  forks, open issues and pull requests, commits, releases and tags, each a link; its languages as a
+  bar; its latest release; and each package it publishes, as its registry says it (§3.5), with a
+  Bioconductor build as a ring and its word, and a registry behind GitHub's latest release said in
+  words — then the way to each part of it on GitHub. For a metarepo, its summary and its members.
 
 A row that names a repository selects it and brings its card into view; its links go to GitHub.
 
@@ -394,12 +458,13 @@ One pull request per step, in this order:
 
 1. Done: the engine and the live stream, the window, the three views and their cards, the keys, the
    desktop app, the versions.
-2. **This one**: the board by hand — cards dragged into an order of their own, **metarepos**, the
-   drawer choosing what is on the board, the configuration written from the app — Triage and
-   Health in columns 1 and 2, the recently closed pull requests, updates patched in place, and the
-   engine's GraphQL checked against GitHub's schema in CI.
-3. Column 4 with everything GitHub, PyPI, Bioconductor and bioconda say; column 3 as the full commit
-   graph, from a local history-only clone.
+2. Done: the board by hand — cards dragged into an order of their own, **metarepos**, the drawer
+   choosing what is on the board, the configuration written from the app — Triage and Health in
+   columns 1 and 2, the recently closed pull requests, updates patched in place, and the engine's
+   GraphQL checked against GitHub's schema in CI.
+3. **This one**: column 3 as the full commit graph, from a history-only clone the engine keeps
+   (§3.6); column 4 with everything GitHub, PyPI, Bioconductor and bioconda say (§3.5); Triage told
+   of failing Bioconductor builds and of releases not yet published.
 4. The status bar's inbox (notifications) and activity feed; webhook forwarding (`gh webhook
    forward`) for instant updates where you administer the repository.
 5. The Issues and Releases views (their keys decided then: `r` is already refresh), and the

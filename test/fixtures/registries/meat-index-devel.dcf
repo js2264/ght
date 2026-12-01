@@ -1,0 +1,9 @@
+Package: Biobase
+Version: 2.75.0
+Maintainer: A Maintainer
+MaintainerEmail: maintainer@example.org
+
+Package: HiContacts
+Version: 1.17.0
+Maintainer: A Maintainer
+MaintainerEmail: maintainer@example.org
