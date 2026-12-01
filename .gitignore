@@ -1,0 +1,10 @@
+node_modules/
+dist/
+dist-pinned/
+dist-server/
+dist-electron/
+release/
+coverage/
+gallery/
+*.log
+.DS_Store

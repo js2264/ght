@@ -1,0 +1,184 @@
+name: Preview pull requests
+
+# Every pull request from a branch of this repository is published beside the
+# archived pushes, at
+#
+#   https://<owner>.github.io/<repo>/pr/<number>/
+#
+# so a reviewer opens the change rather than reading it — on the recorded demo,
+# since a page on Pages cannot sign in through gh. chromosomix's arrangement
+# exactly (docs/deploy.md): a pinned build on the `pages-archive` branch,
+# listed in versions.json and offered in About under *Pull request previews*;
+# replaced on every push, removed when the pull request closes.
+#
+# **Who publishes.** Not this workflow: Pages replaces the whole site on every
+# deployment, and the site's root is main's build. This job writes the preview
+# into the archive branch and dispatches deploy.yml, which builds main, copies
+# v/ and pr/ back in, and deploys — one publisher, one concurrency group.
+#
+# **Whose code runs.** A fork's pull request carries a read-only token, and
+# this job writes a branch, so a fork is skipped rather than granted
+# `pull_request_target`. A maintainer who wants a preview of a fork's change
+# pushes it to a branch here.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+
+permissions: {}
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+env:
+  ARCHIVE_BRANCH: pages-archive
+  ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+
+jobs:
+  preview:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    steps:
+      # The pull request's head, not the merge commit, so the build stamps
+      # itself with the hash the reviewer sees on the branch.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Resolve base path
+        id: base
+        run: |
+          override='${{ vars.BASE_PATH }}'
+          repo='${{ github.event.repository.name }}'
+          if [ -n "$override" ]; then
+            base="$override"
+          elif [ -f public/CNAME ] || [ "${repo%.github.io}" != "$repo" ]; then
+            base='/'
+          else
+            base="/$repo/"
+          fi
+          if [ -f public/CNAME ]; then host="$(tr -d '[:space:]' < public/CNAME)"; else host='${{ github.repository_owner }}.github.io'; fi
+          echo "path=$base" >> "$GITHUB_OUTPUT"
+          echo "url=https://${host}${base}pr/${{ github.event.number }}/" >> "$GITHUB_OUTPUT"
+
+      - name: Install
+        if: github.event.action != 'closed'
+        run: npm ci
+
+      # A preview of a tree that does not typecheck is a blank page.
+      - name: Typecheck
+        if: github.event.action != 'closed'
+        run: npm run typecheck
+
+      - name: Build the preview
+        if: github.event.action != 'closed'
+        run: npm run build:pinned
+        env:
+          PINNED_BASE: ${{ steps.base.outputs.path }}pr/${{ github.event.number }}/
+
+      - name: Fetch the archive of published builds
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          remote="https://x-access-token:${TOKEN}@github.com/${{ github.repository }}.git"
+          if git ls-remote --exit-code --heads "$remote" "$ARCHIVE_BRANCH" >/dev/null 2>&1; then
+            git clone --quiet --depth 1 --branch "$ARCHIVE_BRANCH" "$remote" archive
+          else
+            echo "No $ARCHIVE_BRANCH branch yet — starting one."
+            mkdir archive
+            git -C archive init --quiet --initial-branch "$ARCHIVE_BRANCH"
+            git -C archive remote add origin "$remote"
+          fi
+
+      - name: Add this preview to the archive
+        if: github.event.action != 'closed'
+        run: node scripts/archive-preview.mjs archive dist-pinned '${{ github.event.number }}'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BRANCH: ${{ github.event.pull_request.head.ref }}
+
+      - name: Remove this preview from the archive
+        if: github.event.action == 'closed'
+        run: node scripts/archive-preview.mjs archive --remove '${{ github.event.number }}'
+
+      # Fatal here: the archive *is* the preview.
+      - name: Publish the archive
+        run: |
+          set -euo pipefail
+          cd archive
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          if git diff --quiet --cached; then
+            echo "Nothing changed."
+          else
+            git commit --quiet -m 'preview #${{ github.event.number }}: ${{ github.event.action }}'
+            git push --quiet origin "HEAD:refs/heads/$ARCHIVE_BRANCH"
+          fi
+
+      # Left to the next run when the pull request has moved on since this one
+      # began: GitHub keeps one pending run per group, and dispatching now would
+      # cancel the newer push's preview and publish this stale one.
+      #
+      # A dispatch that cannot be made — no deploy.yml on the default branch
+      # yet, which is the pull request that adds it — leaves the preview in the
+      # archive, published by the first deploy after it, and the comment says so
+      # rather than giving an address that does not answer.
+      - name: Ask the deploy to publish the site
+        id: dispatch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BUILT: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if [ '${{ github.event.action }}' != 'closed' ]; then
+            head="$(gh api 'repos/${{ github.repository }}/pulls/${{ github.event.number }}' --jq .head.sha 2>/dev/null || echo "$BUILT")"
+            if [ -n "$head" ] && [ "$head" != "$BUILT" ]; then
+              echo "The pull request has moved on to ${head:0:7}; the preview run for that push will publish."
+              echo "published=later" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          if gh workflow run deploy.yml --ref '${{ github.event.repository.default_branch }}'; then
+            echo "published=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning title=Not published yet::deploy.yml could not be dispatched on the default branch; the preview is archived and the next deploy publishes it."
+            echo "published=no" >> "$GITHUB_OUTPUT"
+          fi
+
+      # One comment per pull request, updated rather than repeated.
+      - uses: actions/github-script@v9
+        env:
+          PREVIEW_URL: ${{ steps.base.outputs.url }}
+          ACTION: ${{ github.event.action }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          PUBLISHED: ${{ steps.dispatch.outputs.published }}
+        with:
+          script: |
+            const marker = '<!-- ght-preview -->'
+            const { PREVIEW_URL, ACTION, HEAD, PUBLISHED } = process.env
+            const short = HEAD.slice(0, 7)
+            const when = PUBLISHED === 'no'
+              ? 'archived, and published by the first deploy of the site that runs after it: the deploy workflow could not be started yet (it is not on the default branch, or Pages is not set up — docs/deploy.md).'
+              : 'published a few minutes after this comment, once the deploy that publishes the site has run.'
+            const body = ACTION === 'closed'
+              ? `${marker}\nThe preview of this pull request has been taken down; it was published at ${PREVIEW_URL} while the pull request was open.`
+              : `${marker}\n**Preview:** ${PREVIEW_URL}\n\nBuilt from ${short}, on the recorded demo data, and ${when} Every push here replaces the preview, and it is removed when the pull request closes. About lists it under *Pull request previews*.`
+            const { owner, repo } = context.repo
+            const issue_number = context.issue.number
+            const comments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number, per_page: 100 })
+            const mine = comments.find((c) => typeof c.body === 'string' && c.body.startsWith(marker))
+            if (mine) await github.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body })
+            else await github.rest.issues.createComment({ owner, repo, issue_number, body })
