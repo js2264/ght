@@ -12,19 +12,33 @@ protects is the configuration file and the address bar's `#view/owner/name`.
   each part of each repository polled on its own clock — ten seconds while a workflow runs, half an
   hour for a repository untouched for months — by conditional REST requests that cost nothing when
   nothing changed, and GraphQL only on change; the budget read from every response and respected.
-- **`~/.config/ght/config.yml`**: owners, repositories included by name, repositories left out.
+- **`~/.config/ght/config.yml`**: owners, repositories included by name, repositories left out, and
+  the board as arranged (SPECS §3.4) — written from the app in place, comments and unknown keys
+  kept, one write per burst of changes; **Settings** (`,`) edits the owners, the lists and the
+  board's rule.
 - **The board** (SPECS §5): one card per repository in three views —
   - **commits** (`c`): a branch dropdown opening on the most recently moved branch, its latest
     commits with their checks, and the other recent branches ahead and behind the default one;
   - **pull requests** (`p`): open pull requests with review state, checks, conflicts and size,
-    Dependabot's folded into one line, and two queues — reviews asked of you, your pull requests
-    elsewhere;
+    Dependabot's folded into one line, the recently merged and closed greyed under them (gone with
+    *only open*), and two queues — reviews asked of you, your pull requests elsewhere;
   - **Actions** (`a`): what is running now with its jobs and clock, each workflow's last runs on the
     default branch, and the latest runs on every other branch.
+- **The board by hand** (SPECS §5.5): one order for every view, by dragging a card's grip or with
+  `Shift+J` / `Shift+K`; **metarepos**, made by dropping one card on another, open as a frame of
+  their cards or folded into one summary card, renamed, dissolved, and, selected, summed up in
+  Repository with their members' commits merged into one timeline in Tree; what is on the board by
+  default — not archived, moved in the last six months — and the rest chosen in the drawer.
 - **The window** (SPECS §6), chromosomix's: the repository drawer on `\`, by owner, most recent
-  first; four columns on `1` `2` `3` `4` — Tree and Repository on the right, two reserved on the
-  left with their suggestions; a top bar of filters per view; the status bar; the command palette
+  first, where a click puts a repository on the board or takes it off and Escape closes it and
+  nothing else; four columns on `1` `2` `3` `4` — **Triage** (what needs you) and **Health** (every
+  repository on one line) on the left, Tree and Repository on the right; a top bar of filters per
+  view, its refresh turning until the engine has asked again; the status bar; the command palette
   (`⌘K`) and the keys (`?`).
+- **Live updates patched in place** (SPECS §6.5): a sync morphs what is on screen instead of
+  replacing it, so an open dropdown, the tooltip under the pointer and a field being typed in
+  survive the stream of changes a running workflow sends.
+- **The engine's GraphQL checked against GitHub's published schema** in the test suite.
 - **The demo** on recorded data, moving, for the site and the previews (SPECS §2.2).
 - **The desktop app** (SPECS §9.1): Electron 43.7.9, the engine in the main process, a sandboxed
   window on its own `app://` scheme; macOS `.dmg` and `.zip` for Apple silicon and Intel.

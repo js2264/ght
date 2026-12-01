@@ -119,7 +119,8 @@ a {
 .view-tab:focus-visible,
 .drawer-row:focus-visible,
 .panel-tab:focus-visible,
-.repo-card:focus-visible {
+.repo-card:focus-visible,
+.meta-frame:focus-visible {
   outline: 2px solid var(--cx-accent);
   outline-offset: 2px;
 }
@@ -1387,12 +1388,6 @@ a.card-chip:hover {
   box-shadow: var(--cx-shadow-1);
 }
 
-.column-card.is-reserved {
-  border-style: dashed;
-  background: var(--cx-bg-sunken);
-  box-shadow: none;
-}
-
 .column-card-title {
   margin: 0;
   font: 700 var(--cx-step-1) / 1.25 var(--cx-sans);
@@ -1565,29 +1560,6 @@ a.card-chip:hover {
   white-space: nowrap;
 }
 
-.reserved-list,
-.reserved-health {
-  display: flex;
-  flex-direction: column;
-  gap: 0.3rem;
-  margin: 0;
-  padding-left: 1.1rem;
-  color: var(--cx-text-dim);
-  font-size: var(--cx-step--1);
-}
-
-.reserved-health {
-  padding: 0;
-  list-style: none;
-}
-
-.reserved-health li {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 0.5rem;
-}
-
 /* ---- the drawer -----------------------------------------------------------
    Over the body, out of the left edge, with a shadow to say it floats. */
 
@@ -1701,7 +1673,7 @@ a.card-chip:hover {
 
 .drawer-row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 0.55rem;
   width: 100%;
@@ -2142,6 +2114,604 @@ a.card-chip:hover {
   font-size: var(--cx-step-1);
 }
 
+/* ---- arranging the board (SPECS §5.5) -----------------------------------
+   A grip on every card and frame, the only place a drag starts; where a
+   card would land, said while it is over it; metarepos as frames across the
+   board, or folded into one card. */
+
+.card-head > .card-title {
+  flex: 1 1 auto;
+}
+
+.card-grip {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-self: center;
+  margin: 0 -0.25rem 0 -0.5rem;
+  padding: 0.2rem 0.05rem;
+  border-radius: 4px;
+  color: var(--cx-text-faint);
+  cursor: grab;
+  transition: background 120ms, color 120ms;
+}
+
+.card-grip:hover {
+  background: var(--cx-bg-sunken);
+  color: var(--cx-text);
+}
+
+.card-grip:active {
+  cursor: grabbing;
+}
+
+/* Another order than yours is showing: the grip says so and moves nothing. */
+.card-grip.is-off {
+  color: var(--cx-border-strong);
+  cursor: not-allowed;
+}
+
+.card-grip.is-off:hover {
+  background: none;
+  color: var(--cx-border-strong);
+}
+
+.is-drag-source {
+  opacity: 0.4;
+}
+
+.is-dragging-card .repo-card:hover {
+  transform: none;
+}
+
+/* Before or after: a bar on the side the card will land on. */
+.drop-before,
+.drop-after {
+  position: relative;
+}
+
+.drop-before::after,
+.drop-after::after {
+  position: absolute;
+  top: 0.4rem;
+  bottom: 0.4rem;
+  z-index: 2;
+  width: 4px;
+  border-radius: 2px;
+  background: var(--cx-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cx-accent) 25%, transparent);
+  content: '';
+  pointer-events: none;
+}
+
+.drop-before::after {
+  left: 0;
+}
+
+.drop-after::after {
+  right: 0;
+}
+
+/* Into: the two become a metarepo, or the card joins the frame. */
+.drop-into {
+  outline: 2px dashed var(--cx-accent);
+  outline-offset: 3px;
+}
+
+.repo-card.drop-into::after,
+.meta-frame.drop-into::after {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--cx-bg-raised) 86%, var(--cx-accent));
+  color: var(--cx-accent);
+  font: 700 var(--cx-step-0) / 1.2 var(--cx-sans);
+  text-align: center;
+  pointer-events: none;
+}
+
+/* Named in the words of what will happen: which card it pairs with, or which metarepo it joins. */
+.repo-card.drop-into::after {
+  content: 'a metarepo with ' attr(aria-label);
+}
+
+.meta-frame.drop-into::after,
+.repo-card.meta-card.drop-into::after {
+  content: 'into ' attr(data-meta);
+}
+
+/* A metarepo, open: a tray across the board holding its cards. */
+.meta-frame {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  grid-column: 1 / -1;
+  gap: 0.65rem;
+  min-width: 0;
+  padding: 0.55rem 0.7rem 0.75rem;
+  border: 1px solid var(--cx-border-strong);
+  border-radius: 14px;
+  background: var(--cx-bg);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--cx-text) 4%, transparent);
+}
+
+.meta-frame[data-health='failed'] {
+  border-color: color-mix(in srgb, var(--cx-state-failed) 45%, var(--cx-border-strong));
+}
+
+.meta-frame.is-selected {
+  border-color: var(--cx-accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cx-accent) 22%, transparent);
+}
+
+.meta-frame.is-pinged {
+  animation: card-ping 1.2s ease-out;
+}
+
+.meta-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.55rem;
+  min-width: 0;
+  padding: 0.1rem 0.1rem 0;
+  cursor: pointer;
+}
+
+.meta-mark {
+  color: var(--cx-accent);
+}
+
+.meta-name {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font: 700 var(--cx-step-1) / 1.2 var(--cx-sans);
+  letter-spacing: -0.015em;
+}
+
+.meta-card .meta-name {
+  margin-left: 0;
+}
+
+.meta-rings {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.meta-facts {
+  color: var(--cx-text-dim);
+  font-size: var(--cx-step--2);
+}
+
+.meta-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.1rem;
+  margin-left: auto;
+}
+
+.meta-action {
+  width: 1.75rem;
+  height: 1.75rem;
+}
+
+.meta-rename-input {
+  width: min(18rem, 100%);
+  padding: 0.15rem 0.45rem;
+  font: 700 var(--cx-step-0) / 1.3 var(--cx-sans);
+}
+
+.meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
+  align-items: start;
+  gap: 0.75rem;
+}
+
+.meta-empty {
+  margin: 0;
+  padding: 1rem;
+  border: 2px dashed var(--cx-border-strong);
+  border-radius: var(--cx-radius);
+  background: var(--cx-bg-sunken);
+  color: var(--cx-text-dim);
+  text-align: center;
+}
+
+/* A metarepo, folded: one card with the others stacked behind it. */
+.repo-card.meta-card {
+  overflow: visible;
+  box-shadow: 4px 4px 0 -1px var(--cx-bg-raised), 4px 4px 0 0 var(--cx-border-strong), 8px 8px 0 -1px var(--cx-bg-raised), 8px 8px 0 0 var(--cx-border), var(--cx-shadow-1);
+}
+
+.repo-card.meta-card::before {
+  border-radius: 10px 10px 0 0;
+}
+
+.repo-card.meta-card:hover {
+  box-shadow: 4px 4px 0 -1px var(--cx-bg-raised), 4px 4px 0 0 var(--cx-border-strong), 8px 8px 0 -1px var(--cx-bg-raised), 8px 8px 0 0 var(--cx-border), var(--cx-shadow-2);
+}
+
+.repo-card.meta-card.is-selected {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cx-accent) 22%, transparent), 4px 4px 0 -1px var(--cx-bg-raised), 4px 4px 0 0 var(--cx-border-strong), var(--cx-shadow-2);
+}
+
+.meta-members {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.meta-member {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.2rem 0;
+}
+
+.meta-member-name {
+  overflow: hidden;
+  font-weight: 550;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.meta-member-name:hover {
+  color: var(--cx-accent);
+}
+
+.meta-total {
+  margin: 0.15rem 0 0;
+  padding-top: 0.4rem;
+  border-top: 1px solid var(--cx-border);
+  color: var(--cx-text-dim);
+  font-size: var(--cx-step--2);
+}
+
+/* ---- closed pull requests, greyed (SPECS §5.2) --------------------------- */
+
+.pull-list.is-closed {
+  margin-top: -0.1rem;
+}
+
+.pull-row.is-closed .pull-number,
+.pull-row.is-closed .pull-title {
+  color: var(--cx-text-faint);
+}
+
+.pull-row.is-closed .pull-title {
+  font-weight: 500;
+}
+
+.pull-row.is-closed .pull-title:hover,
+.pull-row.is-closed .pull-number:hover {
+  color: var(--cx-accent);
+}
+
+.pull-row.is-closed .person {
+  color: var(--cx-text-faint);
+}
+
+.pull-row.is-closed .avatar {
+  filter: grayscale(1);
+  opacity: 0.75;
+}
+
+.pull-closed-mark {
+  display: inline-flex;
+  color: var(--cx-text-faint);
+}
+
+.pill-closed {
+  padding: 0.05rem 0.45rem;
+  color: var(--cx-text-dim);
+  font-size: var(--cx-step--2);
+}
+
+/* ---- the refresh mark turns while GitHub is asked ------------------------- */
+
+.view-refresh.is-spinning .icon {
+  animation: refresh-turn 0.9s linear infinite;
+}
+
+.view-refresh.is-spinning {
+  color: var(--cx-accent);
+}
+
+@keyframes refresh-turn {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---- the drawer chooses the board (SPECS §6.1) --------------------------- */
+
+.drawer-summary {
+  color: var(--cx-text-dim);
+  font-size: var(--cx-step--2);
+  white-space: nowrap;
+}
+
+.drawer-hint {
+  margin: 0;
+  padding: 0.45rem 0.9rem;
+  border-bottom: 1px solid var(--cx-border);
+  color: var(--cx-text-dim);
+  font-size: var(--cx-step--2);
+}
+
+.drawer-bulk {
+  display: inline-flex;
+  gap: 0.1rem;
+  margin-left: auto;
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.drawer-row input[type='checkbox'] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--cx-accent);
+  pointer-events: none;
+}
+
+/* Off the board: the name in the dimmed ink and an empty tick, never the tick alone. */
+.drawer-row.is-off .drawer-row-repo {
+  color: var(--cx-text-dim);
+  font-weight: 450;
+}
+
+.drawer-row.is-off .drawer-row-repo::after {
+  margin-left: 0.4rem;
+  color: var(--cx-text-faint);
+  font-size: var(--cx-step--2);
+  font-weight: 500;
+  content: 'off';
+}
+
+.drawer-row-meta {
+  display: inline-flex;
+  flex: 0 1000 auto;
+  align-items: center;
+  gap: 0.2rem;
+  min-width: 0;
+  overflow: hidden;
+  padding: 0 0.35rem;
+  border: 1px solid var(--cx-border);
+  border-radius: 999px;
+  color: var(--cx-text-dim);
+  font-size: var(--cx-step--2);
+  white-space: nowrap;
+}
+
+.drawer-open {
+  width: 1.7rem;
+  height: 1.7rem;
+  color: var(--cx-text-faint);
+}
+
+.drawer-row:hover .drawer-open,
+.drawer-open:focus-visible {
+  color: var(--cx-text);
+}
+
+/* ---- 1 and 2: Triage and Health (SPECS §6.2) ------------------------------- */
+
+[data-pick] {
+  cursor: pointer;
+}
+
+.triage-section .column-card-head {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.triage-section .column-card-head .cx-count {
+  margin-left: auto;
+}
+
+.triage-explain {
+  margin: -0.2rem 0 0;
+  color: var(--cx-text-faint);
+  font-size: var(--cx-step--2);
+}
+
+.triage-list,
+.health-list,
+.timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 0.05rem;
+  margin: 0 -0.35rem;
+  padding: 0;
+  list-style: none;
+}
+
+.triage-row,
+.health-row,
+.timeline-row {
+  display: grid;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+  padding: 0.3rem 0.35rem;
+  border-radius: 6px;
+  font-size: var(--cx-step--1);
+}
+
+.triage-row:hover,
+.health-row:hover,
+.timeline-row:hover {
+  background: var(--cx-bg-sunken);
+}
+
+.triage-row,
+.timeline-row {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+/* A row that names a repository and a thing in it: the repository small, over the thing. */
+.pick-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.pick-repo {
+  color: var(--cx-text-dim);
+  font-size: var(--cx-step--2);
+  font-weight: 600;
+}
+
+.pick-title {
+  overflow: hidden;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pick-title:hover {
+  color: var(--cx-accent);
+}
+
+.triage-note {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  color: var(--cx-text-dim);
+  font-size: var(--cx-step--2);
+  white-space: nowrap;
+}
+
+.health-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 0.6rem;
+}
+
+.health-sum {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem;
+  color: var(--cx-text-dim);
+  font-size: var(--cx-step--2);
+}
+
+.health-sort > button {
+  font-size: var(--cx-step--2);
+}
+
+/* One grid for every row, so the counts stand in columns whatever each row holds. */
+.health-list {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto auto;
+  column-gap: 0.45rem;
+}
+
+.health-row {
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  gap: 0;
+  column-gap: inherit;
+}
+
+.health-name {
+  overflow: hidden;
+  font-weight: 550;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.health-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.15rem;
+  color: var(--cx-text-dim);
+  font: 500 var(--cx-step--2) / 1.4 var(--cx-mono);
+}
+
+.health-num.is-running .icon {
+  color: var(--cx-state-running);
+}
+
+.health-row > .row-time {
+  text-align: right;
+}
+
+
+/* ---- the settings ---------------------------------------------------------- */
+
+.settings {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.settings-label {
+  font-weight: 650;
+}
+
+.settings-list {
+  width: 100%;
+  min-height: 4.5rem;
+  font-family: var(--cx-mono);
+  font-size: var(--cx-step--1);
+  resize: vertical;
+}
+
+.settings-list:disabled {
+  background: var(--cx-bg-sunken);
+  color: var(--cx-text-dim);
+}
+
+.settings-months {
+  width: 6rem;
+}
+
+.settings-unit {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  color: var(--cx-text-dim);
+}
+
+.settings-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.btn-primary {
+  border-color: var(--cx-accent);
+  background: var(--cx-accent);
+  color: var(--cx-on-accent);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--cx-accent) 85%, var(--cx-text));
+  color: var(--cx-on-accent);
+}
+
 /* ---- narrow windows ------------------------------------------------------ */
 
 @media (max-width: 1100px) {
@@ -2149,7 +2719,8 @@ a.card-chip:hover {
     grid-template-columns: minmax(max-content, 1fr) auto;
   }
 
-  .action-bar {
+  .action-bar,
+  .status-build {
     display: none;
   }
 }
@@ -2157,8 +2728,7 @@ a.card-chip:hover {
 @media (max-width: 760px) {
   .view-tab-text,
   .view-tab-key,
-  .head-group:nth-of-type(2),
-  .status-build {
+  .head-group:nth-of-type(2) {
     display: none;
   }
 

@@ -24,6 +24,7 @@ import { el } from './dom'
 import { icon, type IconName } from './icons'
 import { keyCap, withKey } from './keys'
 import { resizeHandle } from './resizeHandle'
+import { setChildren } from './morph'
 
 export interface SidePanelSpec {
   /** Stable storage key: renaming the column must not forget a reader's fold. */
@@ -165,8 +166,9 @@ export class SidePanel {
     this.listeners.add(listener)
   }
 
+  /** Fill the column, by morph: what the reader is pointing at survives an update (SPECS §6.5). */
   setContent(...nodes: HTMLElement[]): void {
-    this.body.replaceChildren(...nodes)
+    setChildren(this.body, ...nodes)
   }
 
   private setWidth(px: number): void {
@@ -190,12 +192,11 @@ export class SidePanel {
 /**
  * The four columns, outermost first on each side.
  *
- * `1` and `2` are reserved for panels not yet defined (the brief's words), and
- * carry a suggestion each until they are: **Triage** — what needs you, across
- * every repository — and **Health** — every repository on one line. They start
- * folded, so a first visit shows the board. `3` is the **Tree** of the
- * selected repository and `4` its **Repository** card, both open from the
- * start because they follow the selection.
+ * `1` is **Triage** — what needs you, across every repository on the board —
+ * and `2` is **Health** — every repository on the board on one line (SPECS
+ * §6.2). They start folded, so a first visit shows the board. `3` is the
+ * **Tree** of the selected repository and `4` its **Repository** card, both
+ * open from the start because they follow the selection.
  */
 export const LEFT_1: SidePanelSpec = {
   key: 'ght:left-1',
@@ -215,7 +216,7 @@ export const LEFT_2: SidePanelSpec = {
   title: 'Health',
   side: 'left',
   order: -1,
-  defaultWidth: 300,
+  defaultWidth: 320,
   minWidth: 240,
   maxWidth: 520,
   mark: 'heart-pulse',

@@ -37,7 +37,11 @@ export const KEYS = {
   refresh: 'r',
   next: 'j',
   previous: 'k',
+  /** The selected card one place later or earlier, by hand (SPECS §5.5): the keyboard's drag. */
+  later: 'shift+j',
+  earlier: 'shift+k',
   open: 'o',
+  settings: ',',
 } as const
 
 export type KeyName = keyof typeof KEYS

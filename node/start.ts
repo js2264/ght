@@ -8,10 +8,10 @@
  * has to be restarted.
  */
 
-import type { Change, Snapshot } from '../src/model'
+import type { Change, ConfigPatch, Snapshot } from '../src/model'
 import { emptySnapshot, type EngineClient } from '../src/engine/client'
 import { GitHubEngine, type Config } from '../src/engine/sync'
-import { configText, loadConfig, ownersOverride } from './config'
+import { configText, configWriter, loadConfig, ownersOverride } from './config'
 import { readToken } from './token'
 import { writeFile } from 'node:fs/promises'
 
@@ -32,15 +32,20 @@ export class Supervisor implements EngineClient {
     this.starting = true
     try {
       const token = await readToken()
-      const { config, path, created } = await loadConfig((): Config => ({ owners: [], include: [], exclude: [] }))
+      const { config, layout, path, created } = await loadConfig((): Config => ({ owners: [], include: [], exclude: [] }))
       const override = ownersOverride(this.argv)
       const effective: Config = override.length > 0 ? { ...config, owners: override } : config
+      const write = configWriter(path)
+      // Owners given for one run (--owner, GHT_OWNERS) are that run's: the
+      // file keeps its own, unless the settings changed them.
+      const persist = (next: Config, board: typeof layout): void =>
+        write(override.length > 0 && JSON.stringify(next.owners) === JSON.stringify(override) ? { ...next, owners: config.owners } : next, board)
       if (token.token === null) {
         this.emit({ type: 'status', status: { ...this.state.status, state: 'signed-out', message: token.source, configPath: path, owners: effective.owners } })
         return
       }
       this.log(`token from ${token.source}; configuration ${path}`)
-      const engine = new GitHubEngine({ token: token.token, config: effective, configPath: path, log: this.log })
+      const engine = new GitHubEngine({ token: token.token, config: effective, layout, configPath: path, log: this.log, persist })
       this.inner = engine
       engine.subscribe((change) => {
         // A configuration written fresh names nobody: once GitHub has said who
@@ -48,7 +53,7 @@ export class Supervisor implements EngineClient {
         // what the reader opens to add an organisation already has the line.
         if (created && change.type === 'status' && change.status.me?.login && config.owners.length === 0) {
           config.owners = [change.status.me.login]
-          void writeFile(path, configText(config)).catch(() => {})
+          void writeFile(path, configText(config, engine.snapshot().layout)).catch(() => {})
         }
         this.emit(change)
       })
@@ -89,5 +94,9 @@ export class Supervisor implements EngineClient {
 
   focus(key: string | null): void {
     this.inner?.focus(key)
+  }
+
+  configure(patch: ConfigPatch): void {
+    this.inner?.configure(patch)
   }
 }

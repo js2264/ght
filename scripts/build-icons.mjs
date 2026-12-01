@@ -87,6 +87,17 @@ const LUCIDE = [
   'activity',
   'inbox',
   'bell',
+  // step 2: the board by hand, the drawer, the columns, the settings
+  'grip-vertical',
+  'pencil',
+  'ungroup',
+  'eye-off',
+  'crosshair',
+  'settings',
+  'plus',
+  'trash',
+  'list-checks',
+  'circle-check',
 ]
 
 /** Brand marks, from Simple Icons, drawn filled. */

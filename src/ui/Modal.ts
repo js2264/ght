@@ -12,6 +12,7 @@ import { iconButton } from './icons'
 
 export interface ModalProps {
   title: string
+  /** Names the panel `modal-<variant>`, for a dialog that needs its own width. */
   variant?: string
   body(close: () => void): HTMLElement
   onClose?(): void
@@ -32,7 +33,7 @@ export class Modal {
     const body = props.body(close)
     const panel = el(
       'div',
-      { class: `modal-panel${props.variant === undefined ? '' : ` ${props.variant}`}`, attrs: { role: 'dialog', 'aria-modal': 'true', 'aria-label': props.title } },
+      { class: `modal-panel${props.variant === undefined ? '' : ` modal-${props.variant}`}`, attrs: { role: 'dialog', 'aria-modal': 'true', 'aria-label': props.title } },
       el('header', { class: 'modal-head' }, el('h2', { class: 'modal-title', text: props.title }), iconButton('x', 'Close (Esc)', close, { class: 'btn btn-icon btn-close', size: 16 })),
       body,
     )

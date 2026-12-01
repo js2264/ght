@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Layout } from '../src/model'
 import { GitHubEngine, parseRepoKey, type Config } from '../src/engine/sync'
 
 /**
@@ -135,6 +136,36 @@ describe('the engine', () => {
     engine.start()
     await settle(engine, () => engine.snapshot().repos.length === 2 && engine.snapshot().status.state === 'degraded')
     expect(engine.snapshot().status.message).toMatch(/koszullab/)
+    engine.stop()
+  })
+})
+
+describe('the engine’s configuration, from the page', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-01T12:00:00Z'))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('checks what the page sends, keeps it, says so, and lists the owners again', async () => {
+    const github = fakeGitHub()
+    const kept: Array<{ config: Config; layout: Layout }> = []
+    const engine = new GitHubEngine({ token: 't', config: config({ owners: ['js2264'] }), fetch: github.fetcher, persist: (each, layout) => kept.push({ config: { ...each }, layout }) })
+    const seen: string[] = []
+    engine.subscribe((change) => seen.push(change.type))
+    engine.start()
+    await settle(engine, () => engine.snapshot().repos.length === 2)
+    const sent = { order: ['js2264/chromokit', '../../etc'], hidden: ['js2264/ght'], metarepos: 'junk', idleMonths: 3 } as unknown as Layout
+    engine.configure({ owners: ['js2264', 'koszullab', 'not an owner!'], exclude: ['js2264/ght', '../etc'], layout: sent })
+    expect(engine.snapshot().layout).toEqual({ order: ['js2264/chromokit'], hidden: ['js2264/ght'], metarepos: [], idleMonths: 3 })
+    expect(engine.snapshot().status.owners).toEqual(['js2264', 'koszullab'])
+    expect(engine.snapshot().status.exclude).toEqual(['js2264/ght'])
+    expect(seen).toContain('layout')
+    expect(kept.at(-1)?.config).toEqual({ owners: ['js2264', 'koszullab'], include: [], exclude: ['js2264/ght'] })
+    expect(kept.at(-1)?.layout.idleMonths).toBe(3)
+    await settle(engine, () => engine.snapshot().repos.some((state) => state.repo.key === 'koszullab/metaTOR') && !engine.snapshot().repos.some((state) => state.repo.key === 'js2264/ght'))
     engine.stop()
   })
 })

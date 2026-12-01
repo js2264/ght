@@ -109,11 +109,21 @@ describe('GitHub’s answers, as the model', () => {
       commits: { nodes: [{ commit: { statusCheckRollup: { state: 'SUCCESS' } } }] },
       ...extra,
     })
-    const pulls = graphPulls({ repository: { pullRequests: { nodes: [node({}), node({ isDraft: true, mergeable: 'CONFLICTING', author: { __typename: 'Bot', login: 'dependabot' } })] } } }, 'a/b')
-    expect(pulls[0]).toMatchObject({ review: 'approved', checks: 'done', mergeable: true, comments: 2, draft: false })
+    const { open: pulls, closed } = graphPulls(
+      {
+        repository: {
+          pullRequests: { nodes: [node({ state: 'OPEN' }), node({ state: 'OPEN', isDraft: true, mergeable: 'CONFLICTING', author: { __typename: 'Bot', login: 'dependabot' } })] },
+          recent: { nodes: [node({ number: 6, state: 'MERGED', closedAt: '2026-11-30T12:00:00Z' }), node({ number: 5, state: 'CLOSED', closedAt: '2026-11-29T12:00:00Z' })] },
+        },
+      },
+      'a/b',
+    )
+    expect(pulls[0]).toMatchObject({ review: 'approved', checks: 'done', mergeable: true, comments: 2, draft: false, state: 'open', closedAt: null })
     expect(pulls[0]?.labels).toEqual([{ name: 'bug', color: 'd73a4a' }])
     expect(pulls[1]).toMatchObject({ review: 'none', draft: true, mergeable: false })
     expect(pulls[1]?.author).toMatchObject({ login: 'dependabot[bot]', bot: true })
+    expect(closed.map((pull) => `${pull.number}:${pull.state}`)).toEqual(['6:merged', '5:closed'])
+    expect(closed[0]?.closedAt).toBe('2026-11-30T12:00:00Z')
   })
 
   it('reads runs, jobs and workflow files from REST', () => {

@@ -10,13 +10,13 @@
  * The app is a map of where to go, and GitHub is where things are done.
  */
 
-import type { Branch, Commit, Person, Pull, RepoState, Run } from '../../model'
+import type { Branch, Commit, Metarepo, Person, Pull, RepoState, Run } from '../../model'
 import { STATE_WORDS, isMoving, worst } from '../../engine/states'
 import { el, link } from '../dom'
 import { icon } from '../icons'
-import { avatar, labelChip, ring } from '../marks'
+import { avatar, labelChip, num, ring } from '../marks'
 import { elapsed, timeAgo } from '../time'
-import { health, type Filters, type View } from './filters'
+import { health, pullsShown, type Filters, type View } from './filters'
 
 /** Each segment of a branch name escaped, the slashes kept: `js/deck-cells`, never `js%2Fdeck-cells`. */
 export function pathOf(branch: string): string {
@@ -33,6 +33,25 @@ export interface CardContext {
   branchOf(key: string): string | null
   setBranch(key: string, branch: string): void
   selected: boolean
+  /** Whether cards can be dragged: in the reader's own order only (SPECS §5.5). */
+  draggable: boolean
+  /** The signed-in login, for *mine*. */
+  me: string | null
+  /** The clock the card is drawn against. */
+  at: number
+}
+
+/** The grip a card or a frame is dragged by: the drag's only handle, so a drag never starts on a link. */
+function grip(what: string, draggable: boolean): HTMLElement {
+  return el(
+    'span',
+    {
+      class: `card-grip${draggable ? '' : ' is-off'}`,
+      title: draggable ? `Drag to move ${what}; drop it on a card to make a metarepo` : 'Cards move by hand in your own order: pick it in the order menu',
+      attrs: { draggable: String(draggable), 'aria-hidden': 'true' },
+    },
+    icon('grip-vertical', { size: 14 }),
+  )
 }
 
 /** A whole card. */
@@ -44,18 +63,19 @@ export function card(state: RepoState, view: View, filters: Filters, context: Ca
       class: `repo-card${context.selected ? ' is-selected' : ''}${filters.compact ? ' is-compact' : ''}`,
       attrs: { 'data-key': repo.key, 'data-health': health(state), tabindex: '-1', 'aria-label': repo.key },
     },
-    head(state),
+    head(state, context),
     body(state, view, filters, context),
   )
   return node
 }
 
-function head(state: RepoState): HTMLElement {
+function head(state: RepoState, context: CardContext): HTMLElement {
   const repo = state.repo
   const running = state.runs.some((run) => isMoving(run.state))
   return el(
     'header',
     { class: 'card-head' },
+    grip(repo.key, context.draggable),
     el(
       'div',
       { class: 'card-title' },
@@ -79,7 +99,7 @@ function head(state: RepoState): HTMLElement {
 }
 
 function body(state: RepoState, view: View, filters: Filters, context: CardContext): HTMLElement {
-  const content = view === 'commits' ? commits(state, filters, context) : view === 'pulls' ? pulls(state, filters) : actions(state, filters)
+  const content = view === 'commits' ? commits(state, filters, context) : view === 'pulls' ? pulls(state, filters, context) : actions(state, filters)
   return el(
     'div',
     { class: 'card-body' },
@@ -185,22 +205,34 @@ function branchChip(state: RepoState, branch: Branch): HTMLElement {
  * bump to check is green and press merge on, not a change to read — so the
  * bots' are folded into one line that says how many there are and how their
  * checks stand, and opens into the list (the brief's "Dependabot PRs folded").
- * Merged and closed pull requests are never fetched (SPECS §5.2).
+ * The few most recently merged and closed come in the same request as the
+ * open ones, and are drawn under them, greyed (SPECS §5.2).
  */
-function pulls(state: RepoState, filters: Filters): HTMLElement[] {
+function pulls(state: RepoState, filters: Filters, context: CardContext): HTMLElement[] {
   if (!state.loaded.pulls) return [reading('the pull requests')]
-  const shown = state.pulls.filter((pull) => filters.drafts || !pull.draft)
-  if (shown.length === 0) return [empty('No open pull request.', `${state.repo.url}/pulls`, 'Pull requests on GitHub')]
-  const people = filters.foldBots ? shown.filter((pull) => !pull.author.bot) : shown
-  const bots = filters.foldBots ? shown.filter((pull) => pull.author.bot) : []
+  const { open, closed } = pullsShown(state, filters, context.me, context.at)
+  if (open.length === 0 && closed.length === 0) return [empty('No open pull request.', `${state.repo.url}/pulls`, 'Pull requests on GitHub')]
+  const people = filters.foldBots ? open.filter((pull) => !pull.author.bot) : open
+  const bots = filters.foldBots ? open.filter((pull) => pull.author.bot) : []
+  const limit = filters.compact ? 3 : 6
   const out: HTMLElement[] = []
-  if (people.length > 0) out.push(el('ol', { class: 'pull-list' }, ...people.slice(0, filters.compact ? 3 : 6).map((pull) => pullRow(pull))))
-  if (people.length > (filters.compact ? 3 : 6)) out.push(el('p', { class: 'card-more' }, link(`${state.repo.url}/pulls`, { text: `${people.length - (filters.compact ? 3 : 6)} more on GitHub` })))
+  if (people.length > 0) out.push(el('ol', { class: 'pull-list' }, ...people.slice(0, limit).map((pull) => pullRow(pull))))
+  if (people.length > limit) out.push(el('p', { class: 'card-more' }, link(`${state.repo.url}/pulls`, { text: `${people.length - limit} more on GitHub` })))
   if (bots.length > 0) out.push(botFold(state, bots))
+  if (open.length === 0) out.push(el('p', { class: 'card-empty', text: 'Nothing open.' }))
+  // The recently closed and merged, greyed, under what is open — the brief's
+  // "show the closed PRs in grey", and gone while the top bar says only open.
+  if (closed.length > 0) {
+    out.push(
+      el('div', { class: 'card-subhead', text: 'recently closed' }),
+      el('ol', { class: 'pull-list is-closed' }, ...closed.slice(0, filters.compact ? 2 : 3).map((pull) => pullRow(pull))),
+    )
+  }
   return out
 }
 
 export function pullRow(pull: Pull, withRepo = false): HTMLElement {
+  if (pull.state !== 'open') return closedRow(pull, withRepo)
   const review =
     pull.draft
       ? el('span', { class: 'cx-chip', title: 'A draft: not asking for review yet' }, icon('git-pull-request-draft', { size: 11 }), 'draft')
@@ -231,6 +263,29 @@ export function pullRow(pull: Pull, withRepo = false): HTMLElement {
       pull.comments > 0 ? el('span', { class: 'fact', title: `${pull.comments} comment${pull.comments === 1 ? '' : 's'}` }, icon('message-square', { size: 11 }), String(pull.comments)) : null,
       ...pull.labels.slice(0, 2).map((label) => labelChip(label)),
       timeAgo(pull.updatedAt, 'row-time'),
+    ),
+  )
+}
+
+/** A closed or merged pull request: greyed, with the word and the mark that say which (never colour alone). */
+function closedRow(pull: Pull, withRepo: boolean): HTMLElement {
+  const merged = pull.state === 'merged'
+  return el(
+    'li',
+    { class: `pull-row is-closed is-${pull.state}` },
+    el(
+      'div',
+      { class: 'pull-line' },
+      el('span', { class: 'pull-closed-mark', title: merged ? 'Merged' : 'Closed without merging' }, icon(merged ? 'git-merge' : 'x', { size: 13 })),
+      link(pull.url, { class: 'pull-number', text: withRepo ? `${pull.repo}#${pull.number}` : `#${pull.number}`, title: `${pull.repo}#${pull.number}` }),
+      link(pull.url, { class: 'pull-title', text: pull.title, title: pull.title }),
+    ),
+    el(
+      'div',
+      { class: 'pull-facts' },
+      who(pull.author),
+      el('span', { class: 'cx-chip pill-closed', text: merged ? 'merged' : 'closed' }),
+      pull.closedAt === null ? null : timeAgo(pull.closedAt, 'row-time'),
     ),
   )
 }
@@ -404,6 +459,117 @@ export function queueCard(kind: 'review' | 'elsewhere', list: Pull[], loaded: bo
         : list.length === 0
           ? empty(kind === 'review' ? 'Nobody is waiting for your review.' : 'No pull request of yours is open elsewhere.')
           : el('ol', { class: 'pull-list' }, ...list.slice(0, compact ? 4 : 8).map((pull) => pullRow(pull, true))),
+    ),
+  )
+}
+
+// ---- Metarepos: a frame of cards, or one summary card (SPECS §5.5) ----------
+
+export interface MetaContext {
+  selected: boolean
+  draggable: boolean
+  onFold(name: string, folded: boolean): void
+  onRename(name: string): void
+  onDissolve(name: string): void
+}
+
+function metaFacts(members: RepoState[]): { pulls: number; running: number; failing: number; worst: ReturnType<typeof health> } {
+  return {
+    pulls: members.reduce((sum, state) => sum + state.pulls.length, 0),
+    running: members.reduce((sum, state) => sum + state.runs.filter((run) => isMoving(run.state)).length, 0),
+    failing: members.filter((state) => health(state) === 'failed').length,
+    worst: worst(members.map((state) => health(state))),
+  }
+}
+
+function metaButtons(meta: Metarepo, context: MetaContext): HTMLElement {
+  const button = (name: Parameters<typeof icon>[0], title: string, run: () => void, extra: string): HTMLButtonElement => {
+    const node = el('button', { class: `btn btn-icon meta-action ${extra}`, type: 'button', title, attrs: { 'aria-label': title } }, icon(name, { size: 14 }))
+    node.addEventListener('click', (event) => {
+      event.stopPropagation()
+      run()
+    })
+    return node
+  }
+  return el(
+    'span',
+    { class: 'meta-actions' },
+    button('pencil', `Rename ${meta.name}`, () => context.onRename(meta.name), 'meta-rename'),
+    button('ungroup', `Dissolve ${meta.name}: its repositories stand where it stood`, () => context.onDissolve(meta.name), 'meta-dissolve'),
+    button(meta.folded ? 'chevron-down' : 'chevron-up', meta.folded ? `Open ${meta.name} into its cards` : `Fold ${meta.name} into one card`, () => context.onFold(meta.name, !meta.folded), 'meta-fold'),
+  )
+}
+
+/** A metarepo open: its name across the board, and its members' cards in a frame. */
+export function metaFrame(meta: Metarepo, members: RepoState[], cards: HTMLElement[], context: MetaContext): HTMLElement {
+  const facts = metaFacts(members)
+  return el(
+    'section',
+    {
+      class: `meta-frame${context.selected ? ' is-selected' : ''}`,
+      attrs: { 'data-key': `meta:${meta.name}`, 'data-meta': meta.name, 'data-health': facts.worst, tabindex: '-1', 'aria-label': `Metarepo ${meta.name}` },
+    },
+    el(
+      'header',
+      { class: 'meta-head' },
+      grip(meta.name, context.draggable),
+      icon('layers', { size: 16, class: 'meta-mark' }),
+      el('h2', { class: 'meta-name', text: meta.name, title: 'Double-click to rename' }),
+      el('span', { class: 'cx-count', text: String(meta.repos.length) }),
+      el('span', { class: 'meta-rings' }, ...members.map((state) => ring(health(state), `${state.repo.name}: ${STATE_WORDS[health(state)]}`))),
+      el(
+        'span',
+        { class: 'meta-facts' },
+        `${num(facts.pulls)} open PR${facts.pulls === 1 ? '' : 's'}`,
+        facts.running > 0 ? ` · ${facts.running} running` : '',
+        facts.failing > 0 ? ` · ${facts.failing} failing` : '',
+      ),
+      metaButtons(meta, context),
+    ),
+    cards.length === 0
+      ? el('p', { class: 'meta-empty', text: members.length === 0 ? 'Drop a card here to add it to this metarepo.' : 'Nothing here passes the filters.' })
+      : el('div', { class: 'meta-grid' }, ...cards),
+  )
+}
+
+/** A metarepo folded: one card, a line per member. */
+export function metaSummary(meta: Metarepo, members: RepoState[], context: MetaContext & { compact: boolean }): HTMLElement {
+  const facts = metaFacts(members)
+  return el(
+    'article',
+    {
+      class: `repo-card meta-card${context.selected ? ' is-selected' : ''}${context.compact ? ' is-compact' : ''}`,
+      attrs: { 'data-key': `meta:${meta.name}`, 'data-meta': meta.name, 'data-health': facts.worst, tabindex: '-1', 'aria-label': `Metarepo ${meta.name}, folded` },
+    },
+    el(
+      'header',
+      { class: 'card-head' },
+      grip(meta.name, context.draggable),
+      el('div', { class: 'card-title' }, icon('layers', { size: 15, class: 'meta-mark' }), el('span', { class: 'card-name meta-name', text: meta.name, title: 'Double-click to rename' }), el('span', { class: 'cx-count', text: String(meta.repos.length) })),
+      el('div', { class: 'card-meta' }, metaButtons(meta, context)),
+    ),
+    el(
+      'div',
+      { class: 'card-body' },
+      members.length === 0
+        ? el('p', { class: 'card-empty', text: 'Drop a card here to add it to this metarepo.' })
+        : el(
+            'ol',
+            { class: 'meta-members' },
+            ...members.map((state) => {
+              const running = state.runs.filter((run) => isMoving(run.state)).length
+              return el(
+                'li',
+                { class: 'meta-member', attrs: { 'data-morph': `member:${state.repo.key}` } },
+                ring(health(state), `Default branch: ${STATE_WORDS[health(state)]}`),
+                link(state.repo.url, { class: 'meta-member-name', text: state.repo.name, title: state.repo.key }),
+                running > 0 ? el('span', { class: 'drawer-fact is-running', title: `${running} running` }, icon('circle-play', { size: 12 }), String(running)) : el('span'),
+                state.pulls.length > 0 ? el('span', { class: 'drawer-fact', title: `${state.pulls.length} open pull requests` }, icon('git-pull-request', { size: 12 }), String(state.pulls.length)) : el('span'),
+                timeAgo(state.activity, 'row-time'),
+              )
+            }),
+          ),
+      el('p', { class: 'meta-total' }, `${num(facts.pulls)} open PR${facts.pulls === 1 ? '' : 's'} · ${facts.running} running · ${facts.failing} failing`),
     ),
   )
 }

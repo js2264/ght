@@ -31,14 +31,44 @@ const base = process.env.GALLERY_URL ?? 'http://127.0.0.1:5173/'
 const NOW = '2026-12-01T16:00:00Z'
 mkdirSync(out, { recursive: true })
 
+/**
+ * Drag a card by its grip over another card's middle, as a hand would: a first
+ * small move starts the drag, the rest of the way goes in steps (Playwright's
+ * own `dragTo` jumps, and Chromium starts no drag on a jump).
+ */
+async function dragCard(page, from, to, release) {
+  const grip = await page.locator(`.repo-card[data-key="${from}"] .card-grip`).boundingBox()
+  const target = await page.locator(`.repo-card[data-key="${to}"]`).boundingBox()
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(grip.x + 30, grip.y + 10, { steps: 4 })
+  await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 12 })
+  await page.mouse.move(target.x + target.width / 2 + 4, target.y + target.height / 2, { steps: 2 })
+  if (release) await page.mouse.up()
+}
+
 /** Each step: a name, a view in the hash, and what to do once the page is up. */
 const STEPS = [
   { name: 'commits', hash: 'commits' },
   { name: 'pulls', hash: 'pulls' },
+  {
+    name: 'pulls-only-open',
+    hash: 'pulls',
+    async act(page) {
+      await page.locator('[data-morph="toggle-open"]').click()
+    },
+  },
   { name: 'actions', hash: 'actions' },
   {
     name: 'selected-columns',
     hash: 'commits/js2264/chromosomix',
+    async act(page) {
+      await page.keyboard.press('3')
+    },
+  },
+  {
+    name: 'metarepo-selected',
+    hash: 'commits/meta:chromosomix',
     async act(page) {
       await page.keyboard.press('3')
     },
@@ -56,15 +86,34 @@ const STEPS = [
     async act(page) {
       await page.keyboard.press('Backslash')
       await page.locator('.drawer-search').blur()
+      await page.locator('.drawer-row[data-key="js2264/plexembler"]').click()
+      await page.mouse.move(900, 600)
     },
   },
   {
-    name: 'reserved-columns',
+    name: 'triage-health',
     hash: 'commits',
     async act(page) {
       await page.keyboard.press('1')
       await page.keyboard.press('2')
       await page.keyboard.press('4')
+    },
+  },
+  {
+    name: 'drag-into',
+    hash: 'commits',
+    async act(page) {
+      await page.keyboard.press('4')
+      await dragCard(page, 'koszullab/metaTOR', 'js2264/metacooler', false)
+    },
+  },
+  {
+    name: 'metarepo-made',
+    hash: 'commits',
+    async act(page) {
+      await page.keyboard.press('4')
+      await dragCard(page, 'koszullab/metaTOR', 'js2264/metacooler', true)
+      await page.waitForSelector('.meta-rename-input')
     },
   },
   {
@@ -83,11 +132,25 @@ const STEPS = [
     },
   },
   {
+    name: 'refreshing',
+    hash: 'actions',
+    async act(page) {
+      await page.keyboard.press('r')
+    },
+  },
+  {
     name: 'palette',
     hash: 'commits',
     async act(page) {
       await page.keyboard.press('Control+k')
       await page.keyboard.type('meta')
+    },
+  },
+  {
+    name: 'settings',
+    hash: 'commits',
+    async act(page) {
+      await page.keyboard.press(',')
     },
   },
   {

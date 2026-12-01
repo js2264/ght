@@ -14,12 +14,48 @@
  */
 
 import type { EngineClient } from '../engine/client'
-import type { Change, EngineStatus, JobState, Pull, RepoState, Run, Snapshot } from '../model'
+import type { Change, ConfigPatch, EngineStatus, JobState, Layout, Pull, RepoState, Run, Snapshot } from '../model'
 import { activityOf } from '../model'
+import { normalizeLayout } from '../layout'
 import { now } from '../clock'
 import { demoQueues, demoRepos, DEPENDABOT, OWNER, rng, sha } from './data'
 
+/** Where the demo keeps the board's layout: this browser, as the site has no file to write. */
+const LAYOUT_KEY = 'ght:demo:layout'
+
+/**
+ * The demo's board as it first opens: two metarepos, one open as a frame and
+ * one folded into its summary card, so the preview shows both shapes.
+ */
+export const DEMO_LAYOUT: Layout = {
+  order: ['meta:chromosomix', 'koszullab/metaTOR', 'meta:HiCverse'],
+  hidden: [],
+  metarepos: [
+    { name: 'chromosomix', repos: ['js2264/chromosomix', 'js2264/chromokit'], folded: false },
+    { name: 'HiCverse', repos: ['js2264/HiCExperiment', 'js2264/HiContacts', 'js2264/HiCool', 'js2264/OHCA'], folded: true },
+  ],
+  idleMonths: 6,
+}
+
+/** The page's storage, where there is one: the demo also runs in Node, under `ght serve`'s tests. */
+function storage(): { getItem(key: string): string | null; setItem(key: string, value: string): void } | undefined {
+  return (globalThis as { localStorage?: { getItem(key: string): string | null; setItem(key: string, value: string): void } }).localStorage
+}
+
+function readLayout(fresh: boolean): Layout {
+  if (fresh) return DEMO_LAYOUT
+  try {
+    const raw = storage()?.getItem(LAYOUT_KEY) ?? null
+    return raw === null ? DEMO_LAYOUT : normalizeLayout(JSON.parse(raw))
+  } catch {
+    return DEMO_LAYOUT
+  }
+}
+
 const TICK = 1500
+
+/** One array, so a status sent every tick does not look like a new list of owners. */
+const OWNERS = ['js2264', 'koszullab']
 
 export interface DemoOptions {
   /** Do not simulate: the dataset as it was made, for pictures and tests. */
@@ -50,7 +86,25 @@ export class DemoEngine implements EngineClient {
       status: this.status(repos, at),
       repos,
       queues: demoQueues(at),
+      // A still demo is a picture, and a picture must not depend on what an
+      // earlier visit to this browser arranged.
+      layout: readLayout(options.still === true),
     }
+  }
+
+  configure(patch: ConfigPatch): void {
+    if (patch.layout !== undefined) {
+      const layout = normalizeLayout(patch.layout)
+      if (this.options.still !== true) {
+        try {
+          storage()?.setItem(LAYOUT_KEY, JSON.stringify(layout))
+        } catch {
+          /* kept for this visit */
+        }
+      }
+      this.publish({ type: 'layout', layout })
+    }
+    if (patch.owners !== undefined) this.publish({ type: 'status', status: { ...this.state.status, owners: patch.owners } })
   }
 
   /** Start the simulation. Nothing happens in a still demo. */
@@ -89,7 +143,9 @@ export class DemoEngine implements EngineClient {
       state: 'live',
       message: 'Sample data: real repository names, made-up activity. Nothing is asked of GitHub.',
       me: OWNER,
-      owners: ['js2264', 'koszullab'],
+      owners: OWNERS,
+      include: [],
+      exclude: [],
       lastSync: iso(at),
       rate: { core: null, graphql: null, search: null },
       hot,
@@ -112,6 +168,9 @@ export class DemoEngine implements EngineClient {
         break
       case 'queues':
         this.state = { ...this.state, queues: change.queues }
+        break
+      case 'layout':
+        this.state = { ...this.state, layout: change.layout }
         break
       default:
         break
@@ -278,6 +337,8 @@ export class DemoEngine implements EngineClient {
       title: `Bump ${what} from ${from} to ${to}`,
       url: `${state.repo.url}/pull/${number}`,
       author: DEPENDABOT,
+      state: 'open',
+      closedAt: null,
       draft: false,
       createdAt: iso(at),
       updatedAt: iso(at),

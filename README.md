@@ -9,8 +9,12 @@ link from every name on screen to where it is on GitHub.
   nobody touched since 2019 every half hour.
 - **Your `gh` login.** ght asks `gh auth token` for the token it reads with; it never asks for one
   and never stores one.
-- **chromosomix's window.** The board in the middle, two columns on each side (`1` `2` `3` `4`), a
-  drawer of every repository by owner (`\`), a status bar — and chromokit's look.
+- **Arranged by hand.** Drag the cards into your own order, drop one on another to make a
+  **metarepo** of related repositories, and choose in the drawer what is on the board. It is kept in
+  the configuration file, beside the owners.
+- **chromosomix's window.** The board in the middle, two columns on each side — **Triage** and
+  **Health** on the left, **Tree** and **Repository** on the right (`1` `2` `3` `4`) — a drawer of
+  every repository by owner (`\`), a status bar, and chromokit's look.
 
 The demo, on recorded data, is at <https://js2264.github.io/ght/>.
 
@@ -60,13 +64,15 @@ exclude:        # repositories left out
   - js2264/old-thing
 ```
 
-Then press `r`, or open ght again.
+Change them in the app — **Settings**, on `,` — or in the file, which ght reads when it opens. The
+app keeps the board's arrangement in the same file, under `board:`, and leaves your comments in it
+alone.
 
 ## Keys
 
 `c` `p` `a` the three views · `\` the drawer · `1` `2` `3` `4` the columns · `j` `k` the next and
-previous card · `o` open it on GitHub · `/` filter · `r` refresh · `t` theme · `⌘K` everything ·
-`?` the keys.
+previous card · `Shift+J` `Shift+K` move it · `o` open it on GitHub · `/` filter · `r` refresh ·
+`t` theme · `,` settings · `⌘K` everything · `?` the keys.
 
 ## Developing
 

@@ -14,7 +14,8 @@
  * every change it sends after.
  */
 
-import type { Change, EngineStatus, Queues, RepoState, Snapshot } from '../model'
+import type { Change, ConfigPatch, EngineStatus, Queues, RepoState, Snapshot } from '../model'
+import { DEFAULT_LAYOUT } from '../model'
 
 export interface EngineClient {
   /** Where the data comes from, for the status bar to say. */
@@ -27,6 +28,13 @@ export interface EngineClient {
   refresh(key?: string): void
   /** The repository the reader selected, which the engine polls as hot (SPECS §3.3); `null` for none. */
   focus(key: string | null): void
+  /**
+   * Change the configuration: the board's layout, the owners, the
+   * repositories included and excluded (SPECS §3.4). The engine checks it,
+   * keeps it — in the configuration file, or this browser for the demo — and
+   * sends it back to every page as a `layout` change.
+   */
+  configure(patch: ConfigPatch): void
 }
 
 export const EMPTY_QUEUES: Queues = { review: [], elsewhere: [], loaded: false }
@@ -38,6 +46,8 @@ export function emptyStatus(source: 'github' | 'demo'): EngineStatus {
     message: source === 'demo' ? 'Recorded sample data.' : 'Connecting to GitHub…',
     me: null,
     owners: [],
+    include: [],
+    exclude: [],
     lastSync: null,
     rate: { core: null, graphql: null, search: null },
     hot: 0,
@@ -46,7 +56,7 @@ export function emptyStatus(source: 'github' | 'demo'): EngineStatus {
 }
 
 export function emptySnapshot(source: 'github' | 'demo'): Snapshot {
-  return { status: emptyStatus(source), repos: [], queues: EMPTY_QUEUES }
+  return { status: emptyStatus(source), repos: [], queues: EMPTY_QUEUES, layout: DEFAULT_LAYOUT }
 }
 
 /**
@@ -65,6 +75,8 @@ export function applyChange(snapshot: Snapshot, change: Change): Snapshot {
       return { ...snapshot, status: change.status }
     case 'queues':
       return { ...snapshot, queues: change.queues }
+    case 'layout':
+      return { ...snapshot, layout: change.layout }
     case 'drop':
       return { ...snapshot, repos: snapshot.repos.filter((state) => state.repo.key !== change.key) }
     case 'repo':

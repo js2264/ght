@@ -11,11 +11,21 @@
  *   pictures that must come out the same twice.
  */
 
-import type { Change, Snapshot } from '../model'
+import type { Change, ConfigPatch, Snapshot } from '../model'
 import { DEV_API, TARGET } from '../version'
 import { fixClock } from '../clock'
 import { DemoEngine } from '../demo/engine'
 import { Mirror, type EngineClient } from '../engine/client'
+import { normalizeLayout } from '../layout'
+
+/**
+ * A layout is applied to the page's copy at once, then sent: a drag lands
+ * where it was dropped rather than a round trip later, and the engine's echo,
+ * the same layout, changes nothing.
+ */
+function optimistic(mirror: Mirror, patch: ConfigPatch): void {
+  if (patch.layout !== undefined) mirror.apply({ type: 'layout', layout: normalizeLayout(patch.layout) })
+}
 
 /** What electron/preload.ts puts on `window.ghtDesktop`. */
 export interface DesktopBridge {
@@ -25,6 +35,7 @@ export interface DesktopBridge {
     onChange(handler: (change: Change) => void): void
     refresh(key?: string): void
     focus(key: string | null): void
+    configure(patch: ConfigPatch): void
   }
 }
 
@@ -57,6 +68,11 @@ class DesktopClient implements EngineClient {
 
   focus(key: string | null): void {
     this.bridge.engine.focus(key)
+  }
+
+  configure(patch: ConfigPatch): void {
+    optimistic(this.mirror, patch)
+    this.bridge.engine.configure(patch)
   }
 }
 
@@ -102,6 +118,11 @@ class ServerClient implements EngineClient {
   focus(key: string | null): void {
     void fetch('/api/focus', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key }) })
   }
+
+  configure(patch: ConfigPatch): void {
+    optimistic(this.mirror, patch)
+    void fetch('/api/configure', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(patch) })
+  }
 }
 
 /** A desktop window whose preload did not run: says so, rather than passing the demo off as GitHub. */
@@ -125,6 +146,8 @@ class BrokenBridge implements EngineClient {
   refresh(): void {}
 
   focus(): void {}
+
+  configure(): void {}
 }
 
 export function connect(): EngineClient {

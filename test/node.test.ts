@@ -1,6 +1,10 @@
 import { request as httpRequest } from 'node:http'
 import { afterEach, describe, expect, it } from 'vitest'
-import { configText, ownersOverride, parseConfig } from '../node/config'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { configText, configWriter, ownersOverride, parseBoard, parseConfig, updateConfigText } from '../node/config'
+import type { Layout } from '../src/model'
 import { serve } from '../node/serve'
 import { DemoEngine } from '../src/demo/engine'
 import { resolveInside } from '../electron/protocol'
@@ -15,6 +19,40 @@ describe('the configuration file', () => {
   it('writes what it reads back', () => {
     const config = { owners: ['js2264', 'koszullab'], include: ['open2c/cooler'], exclude: [] }
     expect(parseConfig(configText(config))).toEqual(config)
+  })
+
+  it('keeps the board beside the owners, and reads back what it writes', () => {
+    const config = { owners: ['js2264'], include: [], exclude: [] }
+    const layout: Layout = { order: ['meta:HiCverse', 'koszullab/metaTOR'], hidden: ['js2264/old'], metarepos: [{ name: 'HiCverse', repos: ['js2264/HiContacts', 'js2264/HiCool'], folded: true }], idleMonths: 3 }
+    const text = configText(config, layout)
+    expect(parseConfig(text)).toEqual(config)
+    expect(parseBoard(text)).toEqual(layout)
+    expect(parseBoard('board:\n  order: [nope nope]\n  idleMonths: -1\n')).toEqual({ order: [], hidden: [], metarepos: [], idleMonths: 6 })
+  })
+
+  it('changes its own keys in place, and keeps a person’s comments and keys', () => {
+    const before = '# mine: keep this\nowners:\n  - js2264 # me\n\ntheme: dark\n'
+    const layout: Layout = { order: ['js2264/ght'], hidden: [], metarepos: [], idleMonths: 6 }
+    const after = updateConfigText(before, { owners: ['js2264', 'koszullab'], include: [], exclude: [] }, layout)
+    expect(after).toContain('# mine: keep this')
+    expect(after).toContain('theme: dark')
+    expect(parseConfig(after).owners).toEqual(['js2264', 'koszullab'])
+    expect(parseBoard(after).order).toEqual(['js2264/ght'])
+    // A file that is not a map is written afresh.
+    expect(parseBoard(updateConfigText(':::', { owners: [], include: [], exclude: [] }, layout)).order).toEqual(['js2264/ght'])
+  })
+
+  it('writes the last of a burst once, whole', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'ght-config-'))
+    const path = join(dir, 'config.yml')
+    await writeFile(path, '# hand written\nowners: [js2264]\n')
+    const write = configWriter(path, 10)
+    for (const months of [1, 2, 3]) write({ owners: ['js2264'], include: [], exclude: [] }, { order: [], hidden: [], metarepos: [], idleMonths: months })
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    const text = await readFile(path, 'utf8')
+    expect(parseBoard(text).idleMonths).toBe(3)
+    expect(text).toContain('# hand written')
+    await rm(dir, { recursive: true, force: true })
   })
 
   it('takes owners from the command line', () => {
@@ -60,5 +98,11 @@ describe('ght serve', () => {
     const json = await fetch(`http://127.0.0.1:${port}/api/focus`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: 'js2264/ght' }) })
     expect(json.status).toBe(204)
     expect(json.headers.get('access-control-allow-origin')).toBeNull()
+    const layout = { order: ['koszullab/metaTOR'], hidden: [], metarepos: [], idleMonths: 2 }
+    const configured = await fetch(`http://127.0.0.1:${port}/api/configure`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ layout }) })
+    expect(configured.status).toBe(204)
+    expect(engine.snapshot().layout).toEqual(layout)
+    const notAnObject = await fetch(`http://127.0.0.1:${port}/api/configure`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '[1, 2]' })
+    expect(notAnObject.status).toBe(400)
   })
 })

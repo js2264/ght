@@ -16,6 +16,7 @@ import { el } from './dom'
 import { icon, type IconName } from './icons'
 import { num } from './marks'
 import { exact, timeAgo } from './time'
+import { setChildren } from './morph'
 
 function item(name: IconName, key: string, value: HTMLElement | string, pop: HTMLElement | null, extra = ''): HTMLElement {
   const node = el(
@@ -108,7 +109,10 @@ export class StatusBar {
 
     const build = item('tag', 'build', buildLine(), null, 'status-build')
 
-    this.el.replaceChildren(
+    // By morph, so the panel under the pointer stays open through the
+    // updates that arrive while it is read (SPECS §6.5).
+    setChildren(
+      this.el,
       el('div', { class: 'status-group' }, connection, synced),
       el('div', { class: 'status-group status-instruments' }, moving, red, open, tracked, budget, build),
     )

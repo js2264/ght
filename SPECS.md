@@ -27,9 +27,15 @@ and CHANGELOG.md's Unreleased list, in the same commit (CLAUDE.md).
 ## 2. Sources
 
 What the views draw is a `Snapshot` (`src/model.ts`): the engine's status, a `RepoState` per
-repository, and the two queues. After the first snapshot, changes arrive one at a time — a
-repository's state replaced whole, a repository dropped, the queues, the status — and the page
-applies them to its copy (`src/engine/client.ts`). The views cannot tell where the data came from.
+repository, the two queues, and the board as the reader arranged it (§5.5). After the first
+snapshot, changes arrive one at a time — a repository's state replaced whole, a repository dropped,
+the queues, the status, the arrangement — and the page applies them to its copy
+(`src/engine/client.ts`). The views cannot tell where the data came from.
+
+The page sends back three things: a refresh, the selection (§3.3), and a change to the
+configuration (§3.4) — the arrangement, the owners, the repositories included and left out — which
+the engine checks as it checks the file, keeps, and sends to every page as a change. The page draws
+its own arrangement at once, without waiting for the answer.
 
 ### 2.1 GitHub, through gh
 
@@ -46,7 +52,9 @@ repositories of js2264 and koszullab, so the board reads as it will on the deskt
 activity** under them — commits, branches, pull requests, runs — that moves as the real thing does:
 runs tick through their jobs and finish, pushes land and start workflows, Dependabot opens pull
 requests, reviews arrive. The status bar and About say it is sample data. No private repository is
-named, because the demo is published, and no avatar is fetched.
+named, because the demo is published, and no avatar is fetched. The demo's arrangement opens with
+two metarepos, one open and one folded, and what the reader arranges is kept in the browser; its
+owners and repositories are fixed.
 
 `?still` stops the simulation and `?now=<ISO>` fixes the clock, so a picture comes out the same
 twice (`scripts/ui-gallery.mjs`).
@@ -77,7 +85,7 @@ What each part polls:
 | part | the poll (REST, conditional) | the detail, on change |
 | --- | --- | --- |
 | branches | `/repos/{o}/{r}/branches` | GraphQL: the twelve most recently moved branches and the default one, each with its ten latest commits, their checks, and how far ahead and behind the default branch it is |
-| pulls | `/repos/{o}/{r}/pulls?state=open` | GraphQL: every open pull request's review decision, mergeability, checks, size, labels |
+| pulls | `/repos/{o}/{r}/pulls?state=open` | GraphQL: every open pull request's review decision, mergeability, checks, size, labels; and the six most recently closed or merged |
 | runs | `/repos/{o}/{r}/actions/runs` | — the list is the data |
 | jobs | `/repos/{o}/{r}/actions/runs/{id}/jobs`, for a running run | — |
 | workflows | `/repos/{o}/{r}/actions/workflows` | — |
@@ -99,7 +107,7 @@ Each part of each repository is polled on its own clock, set by the repository's
 | hot | a workflow running or queued in it, or the reader has it selected | 10 s | 15 s, 30 s |
 | active | something happened in the last week | 1 min | 1 min |
 | warm | in the last three months | 5 min | 5 min |
-| cold | longer ago, or archived | 30 min | 30 min |
+| cold | longer ago, archived, or off the board (§5.5) and not selected | 30 min | 30 min |
 
 Every clock is offset by a fixed jitter per repository, so forty repositories do not poll in the
 same second. Below a quarter of a budget every interval doubles, below a tenth it is six times as
@@ -119,14 +127,37 @@ exclude:       # repositories left out
   - js2264/old-thing
 ```
 
-Written the first time ght runs, with the signed-in login alone. `--owner` and `GHT_OWNERS`
-override the owners for one run. An owner that cannot be listed — an organisation restricting what
-an OAuth app may see — costs that owner's cards and a line in the status, not the others'.
+Below them, the board as arranged in the app (§5.5), which ght writes and a person may edit:
+
+```yaml
+board:
+  idleMonths: 6          # what nobody placed is on the board if it moved in this many months; 0: always
+  order: [meta:HiCverse, koszullab/metaTOR]
+  hidden: [js2264/old-thing]
+  metarepos:
+    - name: HiCverse
+      folded: false
+      repos: [js2264/HiCExperiment, js2264/HiContacts]
+```
+
+Written the first time ght runs, with the signed-in login alone, and again whenever the app changes
+it — a drag, a metarepo, a repository put on or off the board, **Settings** (`,`): the owners, the
+repositories included and left out, the months. The app changes its own keys **in place**: a
+comment written in the file and a key ght does not know stay where they were. A burst of changes —
+a drag of five cards — is one write, through a temporary file, so a crash never leaves half a file.
+Whatever comes from a page is checked as the file is: an owner is a GitHub login, a repository is
+`owner/name`, the rest is dropped. A change to the owners or to either list is acted on at once:
+the owners are listed again, and what is no longer tracked leaves the board.
+
+`--owner` and `GHT_OWNERS` override the owners for one run (the file keeps its own). An owner that
+cannot be listed — an organisation restricting what an OAuth app may see — costs that owner's cards
+and a line in the status, not the others'.
 
 ## 4. Repositories
 
 Every repository of every configured owner is tracked: forks too (shown with their parent, and
-linked to it), archived ones too (left off the board by default, listed in the drawer).
+linked to it), archived ones too. What is **on the board** is the reader's choice, with a default
+for what was never chosen (§5.5); every tracked repository is listed in the drawer either way.
 
 ### 4.1 Recency
 
@@ -136,15 +167,16 @@ first, and the cadence (§3.3) is measured from it.
 
 ## 5. The board
 
-One card per repository, the **same cards in every view**, in one order: the views change what a
-card says, never which cards there are or where they stand (until a view's own filter hides some).
+One card per repository on the board, the **same cards in every view**, in one order — the
+reader's (§5.5): the views change what a card says, never which cards there are or where they stand
+(until a view's own filter hides some, or another order is asked for a while).
 The head of a card is what the repository is — owner and name, fork of what, private, archived,
 *live* while a workflow runs — and a stripe along its top is the state of its default branch:
 its newest commit's checks and each workflow's latest run there, the worst of them.
 
-A card is rebuilt only when its repository's state changed; a card that changed while on screen
-glows for a moment. Every name on a card is a link to it on GitHub, in a new tab (in the desktop
-app, the system browser).
+A card is drawn again only when its repository's state changed, and then patched in place rather
+than replaced (§6.5); a card that changed while on screen glows for a moment. Every name on a card
+is a link to it on GitHub, in a new tab (in the desktop app, the system browser).
 
 ### 5.1 Commits (`c`)
 
@@ -159,7 +191,12 @@ lately, each with how far ahead and behind the default branch it is, linked to t
 Every open pull request — its checks, number, title, author, review state (approved, changes
 requested, waiting for review, draft), conflicts, size and comments — people's first, newest first.
 The bots' (Dependabot's above all) are **folded into one line** per repository saying how many and
-how their checks stand, and open into the list. Merged and closed pull requests are never fetched.
+how their checks stand, and open into the list.
+
+Under them, **recently closed**: those merged or closed in the last two weeks (the six latest are
+read with the open ones), **greyed**, each with its mark and its word — a merge mark and *merged*,
+a cross and *closed* — so the grey is never the only cue. *Only open* leaves them out, and a
+repository with nothing else to show leaves the view with them.
 
 At the head of the view, two cards that are not a repository, **the queues**: *review requested
 from you*, anywhere on GitHub, and *your pull requests elsewhere* — open, yours, in repositories ght
@@ -173,12 +210,43 @@ latest runs on every other branch. Logs stay on GitHub: every ring is a link to 
 
 ### 5.4 The top bar
 
-Each view's own filters and viewing options, kept per view: a filter box (`/`), the owner, forks
-and archived repositories on or off; then the view's own — the branch strip and the bots' commits
-(commits), only repositories with something open, drafts, the bots folded (pull requests), only
-repositories with a workflow, the default branch only (Actions); and the order — most recent
-first, by name, failing first — compact cards, and a refresh. Toggles are lit when on and plain when
-off; nothing live is dimmed.
+Each view's own filters and viewing options, kept per view: a filter box (`/`), the owner, forks on
+or off; then the view's own — the branch strip and the bots' commits (commits); only open, only
+mine, drafts, the bots folded (pull requests); only repositories with a workflow, only the failing
+ones, the default branch only (Actions); and the order — **your order** (§5.5), most recent first,
+by name, failing first — compact cards, and a refresh, whose mark turns from the press until the
+engine has asked again. Toggles are lit when on and plain when off; nothing live is dimmed. What is
+on the board at all is the drawer's (§6.1), not a filter's.
+
+### 5.5 Arranging the board
+
+**What is on it.** A repository nobody placed is on the board if it is not archived and moved in
+the last `idleMonths` months (six by default; 0 is always), after the placed ones, newest first. One
+placed by hand — moved, put back from the drawer, in a metarepo — is on it whatever its age; one
+taken off in the drawer is off it whatever its activity, still tracked, polled as cold.
+
+**Your order** is one order for every view, kept in the configuration (§3.4). The other orders
+rearrange the board for a while and leave it as it was; cards move by hand only in yours, and a
+card's grip says so otherwise.
+
+**By hand.** Every card and every metarepo has a grip, the only place a drag starts, so a drag never
+begins on a link. Dropped near the left or right edge of a card, a card goes before or after it;
+on its middle, the two become a **metarepo**; on a metarepo, it joins it; next to a card in a
+metarepo, it joins there; on the board's empty space, it goes last. What a drop will do is said on
+the card under it while the drag is over it. Every drag has a keyboard way: `Shift+J` and `Shift+K`
+move the selected card or metarepo one place, in its own container; the palette (`⌘K`) puts the
+selected repository in a metarepo, makes one of it and the card after it, takes it out, and
+renames, folds and dissolves the selected metarepo.
+
+**Metarepos** gather related repositories — one project's packages, an app and its kit. A
+repository is in one at most. Open, a metarepo is a frame across the board holding its members'
+cards, in its own order, with its name, its members' states and what they add up to. Folded, it is
+one card: a line per member and the totals. A new one is named after its first two members and its
+name is offered for editing at once (a double-click or the pencil renames it later); dissolved, its
+members stand where it stood. A view's filters apply to its members, and a metarepo with none left
+leaves that view, except in commits with nothing narrowed, where an empty one waits for a card.
+**Selected**, a metarepo fills the columns: its summary in Repository, its members' default
+branches merged into one timeline in Tree.
 
 ## 6. The window
 
@@ -188,10 +256,19 @@ each side that the board gives way to, and a drawer that floats over the left ed
 ### 6.1 The drawer (`\`)
 
 Every tracked repository, **one section per owner** in the configuration's order, the most recently
-active first in each, each row with its default branch's state, its running workflows and its open
-pull requests. A **drawer**, not a column: it floats over the board with a shadow, is resized by its
-inner edge, closes on Escape, and takes neither the keyboard nor a click outside it, so the board
-stays live behind it. A row selects its repository and brings its card into view.
+active first in each, each row with its default branch's state, its metarepo, its running
+workflows and its open pull requests. A **drawer**, not a column: it floats over the board with a
+shadow, is resized by its inner edge, and takes neither the keyboard nor a click outside it, so the
+board stays live behind it.
+
+It is where **the board is chosen**: a click on a row (or Space or Enter on it) puts its repository
+on the board or takes it off — a tick, and an *off* after the name, say which — and each owner has
+*all* and *none*. A repository put back goes where the default rule would have it, or, if the rule
+leaves it off, after the placed ones (§5.5). The crosshair at a row's end selects the repository
+instead, opening it in Tree and Repository and bringing its card into view.
+
+**Escape closes the drawer and does nothing else**: what the columns show stays. With the drawer
+closed, Escape lets go of the selection.
 
 ### 6.2 The columns (`1` `2` `3` `4`)
 
@@ -201,12 +278,22 @@ name; folded to a strip that stands a named tab on its edge, which is how a fold
 again; resized by the inner edge, a double-click putting the default back; fold and width kept as
 preferences.
 
-- **3 — Tree**: the selected repository's branches against the default one. Step 3 makes it the
-  full commit graph.
-- **4 — Repository**: the selected repository at a glance, and the way to each part of it on GitHub.
-  Step 3 makes it everything GitHub, PyPI, Bioconductor and bioconda say.
-- **1 and 2 — reserved**, and each says what it is held for until it is decided: *triage* — what
-  needs you, across every repository — and *health* — every repository on one line.
+- **1 — Triage**: what needs you, across the board, in lists to work down: *failing on the default
+  branch* (the latest run of a workflow there failed); *reviews asked of you*, anywhere on GitHub;
+  *changes requested on yours*; *yours, ready to merge* (approved, green, no conflict); *Dependabot,
+  green* (a press of merge each); *gone quiet* (your pull requests, and branches ahead of the default
+  one, untouched for a month). A list with nothing in it is not drawn; with none, the column says
+  nothing needs you.
+- **2 — Health**: every repository on the board on one line — its default branch's state, its open
+  pull requests by people and by bots, its running workflows, its age — worst first, by name or most
+  recent first, over a count of failing, running and passing, and of what is off the board.
+- **3 — Tree**: the selected repository's branches against the default one; for a metarepo, its
+  members' default branches as one timeline. Step 3 makes it the full commit graph.
+- **4 — Repository**: the selected repository at a glance, and the way to each part of it on GitHub;
+  for a metarepo, its summary and its members. Step 3 makes it everything GitHub, PyPI, Bioconductor
+  and bioconda say.
+
+A row that names a repository selects it and brings its card into view; its links go to GitHub.
 
 ### 6.3 The status bar
 
@@ -218,7 +305,18 @@ Each item opens a panel on hover with the rest. Step 4 adds the inbox and the ac
 
 A key is printed on the control it presses — in its tooltip, beside a column's name, on a view's
 tab. Button labels are lowercase. A hint is one sentence. One word per thing: a **repository**, its
-**card**, a **run** of a **workflow**, a **pull request**.
+**card**, a **run** of a **workflow**, a **pull request**, a **metarepo**.
+
+### 6.5 Live, in place
+
+The engine sends a repository's state whole whenever anything in it moves — a running workflow's
+jobs every few seconds, the budget after every answer. Nothing on screen is replaced for it: each
+view draws itself afresh off the page and the drawing is **morphed** into what is on screen
+(`src/ui/morph.ts`), keeping every element that is still the same thing and bringing only its
+text and attributes up to date. So the element under the pointer keeps its tooltip, and a dropdown
+stays open through any number of syncs; a card whose dropdown has the keyboard is not touched at
+all until it lets go. What the reader did is never undone by a sync: a fold opened, a field's
+text, an animation running. The toolbar is built once; only what changed in it is patched.
 
 ## 7. Keys
 
@@ -227,11 +325,14 @@ tab. Button labels are lowercase. A hint is one sentence. One word per thing: a 
 | `c` `p` `a` | commits, pull requests, Actions |
 | `\` | the repository drawer |
 | `1` `2` `3` `4` | fold or open a column |
-| `j` `k` | the next or previous card |
+| `j` `k` | the next or previous card (a metarepo, then its cards) |
+| `Shift+J` `Shift+K` | move the selected card or metarepo one place later or earlier (§5.5) |
+| `Esc` | close the drawer; with it closed, let go of the selection |
 | `o` | the selected repository on GitHub |
 | `/` | the filter box |
 | `r` | ask GitHub about everything now |
 | `t` | the theme |
+| `,` | the settings: owners, repositories, the board's rule |
 | `⌘K` / `Ctrl+K` | the command palette: every command and every repository |
 | `?` | the keys |
 
@@ -265,15 +366,16 @@ renderer, the server's page.
 
 Electron, pinned exactly (the same version as chromosomix's). The engine runs in the main process;
 the window is sandboxed and isolated, served from its own `app://ght/` scheme with a
-Content-Security-Policy, and given four calls over IPC: the snapshot, a refresh, the selection, the
-changes. A link opens in the system browser. Built for macOS as a `.dmg` and a `.zip`, Apple silicon
+Content-Security-Policy, and given five calls over IPC: the snapshot, the changes, a refresh, the
+selection, a change to the configuration. A link opens in the system browser. Built for macOS as a `.dmg` and a `.zip`, Apple silicon
 and Intel, signed ad hoc: the first launch is a right-click and Open.
 
 ### 9.2 `ght serve`
 
 The same engine behind an HTTP server on 127.0.0.1, for a browser tab: `/api/snapshot`,
-`/api/events` (server-sent events, opening with a whole snapshot), `/api/refresh`, `/api/focus`. It
-answers only its own `Host`, a POST must be JSON, and no response carries a CORS header. Serving
+`/api/events` (server-sent events, opening with a whole snapshot), `/api/refresh`, `/api/focus`,
+`/api/configure`. It answers only its own `Host`, a POST must be JSON (and, to configure, an object
+of at most 512 KB), and no response carries a CORS header. Serving
 other machines needs a login in front of it, and is not done.
 
 ## 10. Look
@@ -281,7 +383,7 @@ other machines needs a login in front of it, and is not done.
 chromokit's tokens and components (`--cx-*`, `.cx-ring`, `.cx-badge`, `.cx-chip`, `.cx-kv`…) with a
 bolder dashboard on top: the default branch's state as a stripe along each card's top, a running
 workflow's stripe and dot that move, a glow on a card that changed, a lift under the pointer, a
-dotted board. **Each colour means one thing**: `--cx-state-*` what a job is doing (with the ring's
+dotted board; a metarepo as a tray across it, or, folded, a card with the others stacked behind. **Each colour means one thing**: `--cx-state-*` what a job is doing (with the ring's
 shape and its word, never colour alone), `--cx-ok` / `--cx-warn` / `--cx-danger` an outcome
 (approved, changes requested, conflicts), `--cx-accent` what can be acted on and what is selected,
 the plot series to tell people apart in a monogram. Light and dark, by the system or by choice.
@@ -290,11 +392,12 @@ the plot series to tell people apart in a monogram. Light and dark, by the syste
 
 One pull request per step, in this order:
 
-1. **This one**: the engine and the live stream, the window, the three views and their cards, the
-   keys, the desktop app, the versions.
-2. The board by hand: cards dragged into an order of their own, **metarepos** — a frame holding
-   related repositories, folding into one summary card, made by dropping one card on another, with
-   a merged timeline in the side columns — the configuration written from the app, more filters.
+1. Done: the engine and the live stream, the window, the three views and their cards, the keys, the
+   desktop app, the versions.
+2. **This one**: the board by hand — cards dragged into an order of their own, **metarepos**, the
+   drawer choosing what is on the board, the configuration written from the app — Triage and
+   Health in columns 1 and 2, the recently closed pull requests, updates patched in place, and the
+   engine's GraphQL checked against GitHub's schema in CI.
 3. Column 4 with everything GitHub, PyPI, Bioconductor and bioconda say; column 3 as the full commit
    graph, from a local history-only clone.
 4. The status bar's inbox (notifications) and activity feed; webhook forwarding (`gh webhook
