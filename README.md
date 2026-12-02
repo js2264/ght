@@ -92,7 +92,7 @@ as long as ght runs. The status bar's *instant* says which are live.
 
 ## Keys
 
-`c` `p` `a` the three views · `\` the drawer · `1` `2` `3` `4` the columns · `n` the inbox · `f`
+`q` `w` `e` the three views · `\` the drawer · `1` `2` `3` `4` the columns · `n` the inbox · `f`
 the activity feed · `j` `k` the next and previous card · `Shift+J` `Shift+K` move it · `o` open it
 on GitHub · `/` filter · `r` refresh · `t` theme · `,` settings · `⌘K` everything · `?` the keys.
 

@@ -46,9 +46,9 @@ function grip(what: string, draggable: boolean): HTMLElement {
   return el(
     'span',
     {
-      class: `card-grip${draggable ? '' : ' is-off'}`,
-      title: draggable ? `Drag to move ${what}; drop it on a card to make a metarepo` : 'Cards move by hand in your own order: pick it in the order menu',
-      attrs: { draggable: String(draggable), 'aria-hidden': 'true' },
+      class: 'card-grip',
+      title: draggable ? `Drag to move ${what}; drop it on a card to make a metarepo` : `Drag to move ${what}: the board goes back to your order, the one cards move in`,
+      attrs: { draggable: 'true', 'aria-hidden': 'true' },
     },
     icon('grip-vertical', { size: 14 }),
   )
@@ -130,7 +130,8 @@ function who(person: Person): HTMLElement {
  * which is the default branch on a quiet day and the feature branch on a busy
  * one; picking another keeps it picked for that card until the app reloads.
  * Under the list, the other branches that moved lately, each with how far
- * ahead and behind the default branch it stands, linked to the comparison.
+ * ahead and behind the default branch it stands, linked to the repository at
+ * that branch.
  */
 function commits(state: RepoState, filters: Filters, context: CardContext): HTMLElement[] {
   if (!state.loaded.branches) return [reading('the branches')]
@@ -182,10 +183,11 @@ function commitRow(commit: Commit): HTMLElement {
 function branchChip(state: RepoState, branch: Branch): HTMLElement {
   const repo = state.repo
   const isDefault = branch.name === repo.defaultBranch
-  const href = isDefault ? `${repo.url}/tree/${pathOf(branch.name)}` : `${repo.url}/compare/${pathOf(repo.defaultBranch)}...${pathOf(branch.name)}`
+  // A branch's name goes to the repository at that branch, its landing page as GitHub shows it.
+  const href = `${repo.url}/tree/${pathOf(branch.name)}`
   const title = isDefault
     ? `${branch.name}, the default branch`
-    : `${branch.name}: ${branch.ahead ?? '?'} ahead of ${repo.defaultBranch}, ${branch.behind ?? '?'} behind — compare on GitHub`
+    : `${branch.name}: ${branch.ahead ?? '?'} ahead of ${repo.defaultBranch}, ${branch.behind ?? '?'} behind — the repository at ${branch.name}, on GitHub`
   return link(
     href,
     { class: `branch-chip${isDefault ? ' is-default' : ''}`, title },
@@ -467,6 +469,8 @@ export function queueCard(kind: 'review' | 'elsewhere', list: Pull[], loaded: bo
 
 export interface MetaContext {
   selected: boolean
+  /** A member is selected: folded, the metarepo's card stands for it. */
+  holds: boolean
   draggable: boolean
   onFold(name: string, folded: boolean): void
   onRename(name: string): void
@@ -538,7 +542,7 @@ export function metaSummary(meta: Metarepo, members: RepoState[], context: MetaC
   return el(
     'article',
     {
-      class: `repo-card meta-card${context.selected ? ' is-selected' : ''}${context.compact ? ' is-compact' : ''}`,
+      class: `repo-card meta-card${context.selected ? ' is-selected' : ''}${context.holds ? ' holds-selection' : ''}${context.compact ? ' is-compact' : ''}`,
       attrs: { 'data-key': `meta:${meta.name}`, 'data-meta': meta.name, 'data-health': facts.worst, tabindex: '-1', 'aria-label': `Metarepo ${meta.name}, folded` },
     },
     el(

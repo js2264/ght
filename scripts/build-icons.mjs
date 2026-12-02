@@ -114,8 +114,8 @@ const LUCIDE = [
   'webhook',
 ]
 
-/** Brand marks, from Simple Icons, drawn filled. */
-const BRANDS = ['github']
+/** Brand marks, from Simple Icons, drawn filled: GitHub's, and the registries' for the package filters (bioconda's own is not there: conda's stands for it). */
+const BRANDS = ['github', 'pypi', 'bioconductor', 'anaconda']
 
 const nodes = JSON.parse(readFileSync(require.resolve('lucide-static/icon-nodes.json'), 'utf8'))
 

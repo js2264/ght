@@ -67,6 +67,8 @@ export class Board {
   private dragging: string | null = null
   private target: { key: string; zone: Zone } | null = null
   private waiting = false
+  /** A redraw the reader asked for — a branch picked — which no dropdown with the keyboard holds back. */
+  private unbusy = false
 
   constructor(private readonly options: BoardOptions) {
     this.toolbar = new Toolbar({
@@ -135,6 +137,14 @@ export class Board {
     this.render()
   }
 
+  /** The metarepo the selected repository is folded into, if it is. */
+  private hostOfSelection(): string | null {
+    const key = this.selected
+    if (key === null || key.startsWith('meta:') || this.snapshot === null) return null
+    const host = metarepoOf(this.snapshot.layout, key)
+    return host !== undefined && host.folded ? host.name : null
+  }
+
   /** Select a card or a metarepo (and tell the app), or nothing with `null`. */
   select(key: string | null, scroll = false): void {
     if (key === this.selected) {
@@ -144,6 +154,16 @@ export class Board {
     if (this.selected !== null) this.grid.querySelector(selector(this.selected))?.classList.remove('is-selected')
     this.selected = key
     if (key !== null) this.grid.querySelector(selector(key))?.classList.add('is-selected')
+    // A selection is drawn by every other card stepping back (SPECS §10); none, and the board is whole again.
+    this.grid.classList.toggle('has-selection', key !== null)
+    // A repository folded into a metarepo has no card: the metarepo's stands for it.
+    for (const node of this.grid.querySelectorAll('.holds-selection')) node.classList.remove('holds-selection')
+    const host = this.hostOfSelection()
+    if (host !== null) this.grid.querySelector(selector(`meta:${host}`))?.classList.add('holds-selection')
+    if (key === null) {
+      const active = document.activeElement
+      if (active instanceof HTMLElement && this.grid.contains(active) && active.matches('.repo-card, .meta-frame')) active.blur()
+    }
     if (scroll && key !== null) this.reveal(key)
     this.options.onSelect(key)
   }
@@ -207,9 +227,20 @@ export class Board {
       branchOf: (k) => this.branches.get(k) ?? null,
       setBranch: (k, branch) => {
         this.branches.set(k, branch)
-        const held = this.held.get(k)
-        if (held !== undefined) held.signature = ''
-        this.render()
+        // The card, or the open metarepo it is drawn in, is drawn again.
+        const host = this.snapshot === null ? undefined : metarepoOf(this.snapshot.layout, k)
+        for (const each of [k, ...(host === undefined ? [] : [`meta:${host.name}`])]) {
+          const held = this.held.get(each)
+          if (held !== undefined) held.signature = ''
+        }
+        // The dropdown that changed is closed and still has the keyboard: the
+        // card is drawn now, not once it lets go.
+        this.unbusy = true
+        try {
+          this.render()
+        } finally {
+          this.unbusy = false
+        }
       },
       selected: key === this.selected,
       draggable,
@@ -221,6 +252,7 @@ export class Board {
   private metaContext(name: string, draggable: boolean): MetaContext {
     return {
       selected: `meta:${name}` === this.selected,
+      holds: this.hostOfSelection() === name,
       draggable,
       onFold: (meta, folded) => {
         if (this.snapshot !== null) this.commit(fold(this.snapshot.layout, meta, folded))
@@ -244,7 +276,7 @@ export class Board {
   private place(key: string, source: unknown, signature: string, draw: () => HTMLElement): HTMLElement {
     const held = this.held.get(key)
     if (held !== undefined && held.source === source && held.signature === signature) return held.node
-    if (held !== undefined && this.busy(held.node)) {
+    if (held !== undefined && !this.unbusy && this.busy(held.node)) {
       this.waiting = true
       return held.node
     }
@@ -341,7 +373,7 @@ export class Board {
     const before = held?.members
     const sameMembers = before !== undefined && before.length === members.length && members.every((state, i) => before[i] === state)
     if (held !== undefined && held.source === source && held.signature === signature && sameMembers) return held.node
-    if (held !== undefined && this.busy(held.node)) {
+    if (held !== undefined && !this.unbusy && this.busy(held.node)) {
       this.waiting = true
       return held.node
     }
@@ -430,6 +462,15 @@ export class Board {
         return
       }
       this.dragging = key
+      // Cards move by hand in your order only: a drag that starts in another
+      // brings yours back, once the drag has begun.
+      if (this.filters[this.view].sort !== 'manual') {
+        const view = this.view
+        const filters = { ...this.filters[view], sort: 'manual' as const }
+        this.filters = { ...this.filters, [view]: filters }
+        saveFilters(view, filters)
+        requestAnimationFrame(() => this.render())
+      }
       const transfer = event.dataTransfer ?? null
       if (transfer !== null) {
         transfer.setData('application/x-ght-key', key)
@@ -439,6 +480,13 @@ export class Board {
       }
       node.classList.add('is-drag-source')
       document.body.classList.add('is-dragging-card')
+    })
+    // The board takes the drop on entering as on moving: a drag whose enter is
+    // not taken is refused by macOS's drag session, which shows its stop cursor.
+    this.grid.addEventListener('dragenter', (event) => {
+      if (this.dragging === null) return
+      event.preventDefault()
+      if (event.dataTransfer !== null) event.dataTransfer.dropEffect = 'move'
     })
     this.grid.addEventListener('dragover', (event) => {
       if (this.dragging === null) return

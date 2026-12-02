@@ -118,11 +118,15 @@ a {
 .btn:focus-visible,
 .view-tab:focus-visible,
 .drawer-row:focus-visible,
-.panel-tab:focus-visible,
-.repo-card:focus-visible,
-.meta-frame:focus-visible {
+.panel-tab:focus-visible {
   outline: 2px solid var(--cx-accent);
   outline-offset: 2px;
+}
+
+/* A card takes the keyboard only by being selected, which the board draws itself (below). */
+.repo-card:focus,
+.meta-frame:focus {
+  outline: none;
 }
 
 .btn:disabled {
@@ -513,9 +517,38 @@ a {
   transform: translateY(-1px);
 }
 
-.repo-card.is-selected {
-  border-color: var(--cx-accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cx-accent) 22%, transparent), var(--cx-shadow-2);
+/*
+ * The selection (SPECS §10): every other card steps back to half its
+ * opacity, and the selected one stands as it is. A frame holding the selected
+ * card stands whole, its other members step back; a frame stepped back, or
+ * selected whole, speaks for its members. None selected, and nothing steps back.
+ */
+.board.has-selection .repo-card:not(.is-selected),
+.board.has-selection .meta-frame:not(.is-selected) {
+  opacity: 0.5;
+  transition: opacity 160ms ease-out;
+}
+
+.board.has-selection .meta-frame:has(.repo-card.is-selected) {
+  opacity: 1;
+}
+
+.board.has-selection .meta-frame:not(:has(.repo-card.is-selected)) .repo-card {
+  opacity: 1;
+}
+
+/* Under the pointer, a card stepped back comes most of the way forward to be read. */
+.board.has-selection .repo-card:not(.is-selected):hover,
+.board.has-selection .meta-frame:not(.is-selected):not(:has(.repo-card.is-selected)):hover {
+  opacity: 0.85;
+}
+
+.board.has-selection .repo-card.is-selected {
+  box-shadow: var(--cx-shadow-2);
+}
+
+.board.has-selection .repo-card.holds-selection {
+  opacity: 1;
 }
 
 .repo-card.is-updated {
@@ -1893,6 +1926,17 @@ a.card-chip:hover {
   margin-top: 0.5rem;
 }
 
+/* The registries a view is narrowed to: several can be lit at once (SPECS §5.4). */
+.registry-switch button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.registry-mark {
+  flex: 0 0 auto;
+}
+
 /* ---- the inbox, the activity feed, the webhooks (SPECS §6.3) --------------- */
 
 .status-where {
@@ -2556,17 +2600,6 @@ a.feed-who:hover {
   cursor: grabbing;
 }
 
-/* Another order than yours is showing: the grip says so and moves nothing. */
-.card-grip.is-off {
-  color: var(--cx-border-strong);
-  cursor: not-allowed;
-}
-
-.card-grip.is-off:hover {
-  background: none;
-  color: var(--cx-border-strong);
-}
-
 .is-drag-source {
   opacity: 0.4;
 }
@@ -2653,10 +2686,6 @@ a.feed-who:hover {
   border-color: color-mix(in srgb, var(--cx-state-failed) 45%, var(--cx-border-strong));
 }
 
-.meta-frame.is-selected {
-  border-color: var(--cx-accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cx-accent) 22%, transparent);
-}
 
 .meta-frame.is-pinged {
   animation: card-ping 1.2s ease-out;
@@ -2747,9 +2776,6 @@ a.feed-who:hover {
   box-shadow: 4px 4px 0 -1px var(--cx-bg-raised), 4px 4px 0 0 var(--cx-border-strong), 8px 8px 0 -1px var(--cx-bg-raised), 8px 8px 0 0 var(--cx-border), var(--cx-shadow-2);
 }
 
-.repo-card.meta-card.is-selected {
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cx-accent) 22%, transparent), 4px 4px 0 -1px var(--cx-bg-raised), 4px 4px 0 0 var(--cx-border-strong), var(--cx-shadow-2);
-}
 
 .meta-members {
   display: flex;

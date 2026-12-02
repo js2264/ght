@@ -61,16 +61,22 @@ describe('the window', () => {
     expect(document.querySelector('.repo-card[data-key="js2264/maraina_code"]')).toBeNull()
   })
 
-  it('switches views on c, p and a, and writes the view in the address', () => {
+  it('switches views on q, w and e, by their place, and writes the view in the address', () => {
     mount()
-    press('p')
+    press('w', 'KeyW')
     expect(document.querySelector('.view-title-text')?.textContent).toBe('Pull requests')
     expect(document.querySelector('.queue-card[data-queue="review"]')).not.toBeNull()
     expect(window.location.hash).toBe('#pulls')
-    press('a')
+    press('e', 'KeyE')
     expect(document.querySelector('.view-title-text')?.textContent).toBe('Actions')
-    press('c')
+    press('q', 'KeyQ')
     expect(document.querySelector('.view-title-text')?.textContent).toBe('Commits')
+    // On AZERTY the key where QWERTY has W types z: it is the same key.
+    press('z', 'KeyW')
+    expect(document.querySelector('.view-title-text')?.textContent).toBe('Pull requests')
+    // The old letters do nothing now.
+    press('c', 'KeyC')
+    expect(document.querySelector('.view-title-text')?.textContent).toBe('Pull requests')
   })
 
   it('opens the drawer on the backslash, by owner, and closes it on Escape', () => {
@@ -148,13 +154,82 @@ describe('the window', () => {
     expect(drawer?.classList.contains('collapsed')).toBe(true)
     expect(document.querySelector('.repo-card.is-selected')?.getAttribute('data-key')).toBe('js2264/chromosomix')
     expect(columnTitle('panel-right-4')).toBe('js2264/chromosomix')
+    // The selection is drawn by the others stepping back; let go, nothing steps back and nothing keeps a mark.
+    expect(document.querySelector('.board')?.classList.contains('has-selection')).toBe(true)
     press('Escape')
     expect(document.querySelector('.repo-card.is-selected')).toBeNull()
+    expect(document.querySelector('.board')?.classList.contains('has-selection')).toBe(false)
+    expect(document.activeElement?.closest('.repo-card, .meta-frame') ?? null).toBeNull()
+  })
+
+  it('draws a card again as soon as another branch is picked, while its dropdown still has the keyboard', async () => {
+    mount()
+    const node = card('js2264/chromosomix')
+    const select = node?.querySelector<HTMLSelectElement>('.branch-select')
+    expect(select).not.toBeNull()
+    const other = [...(select?.options ?? [])].map((option) => option.value).find((value) => value !== select?.value) ?? ''
+    expect(other).not.toBe('')
+    select?.focus()
+    expect(document.activeElement).toBe(select)
+    if (select !== null && select !== undefined) select.value = other
+    select?.dispatchEvent(new Event('change', { bubbles: true }))
+    await frame()
+    const link = card('js2264/chromosomix')?.querySelector<HTMLAnchorElement>('.card-toolbar .card-out')
+    expect(link?.getAttribute('href')).toContain(`/commits/${other}`)
+    expect(document.activeElement).toBe(select)
+  })
+
+  it('narrows a view to the repositories published on the registries lit, several at once', async () => {
+    const { engine } = mount()
+    const on = (registry: string): Set<string> => new Set(engine.snapshot().repos.filter((state) => state.packages.some((pkg) => pkg.registry === registry)).map((state) => state.repo.key))
+    const shown = (): string[] => [...document.querySelectorAll<HTMLElement>('.board .repo-card[data-key]:not(.meta-card)')].map((node) => node.dataset['key'] ?? '')
+    const toggle = (registry: string): HTMLButtonElement | null => document.querySelector<HTMLButtonElement>(`[data-morph="registry-${registry}"]`)
+    toggle('pypi')?.click()
+    await frame()
+    expect(toggle('pypi')?.getAttribute('aria-pressed')).toBe('true')
+    expect(shown().length).toBeGreaterThan(0)
+    for (const key of shown()) expect(on('pypi').has(key)).toBe(true)
+    // A second one adds its repositories to the first's.
+    toggle('bioconductor')?.click()
+    await frame()
+    const both = new Set([...on('pypi'), ...on('bioconductor')])
+    for (const key of shown()) expect(both.has(key)).toBe(true)
+    expect(shown().some((key) => on('bioconductor').has(key) && !on('pypi').has(key))).toBe(true)
+    toggle('pypi')?.click()
+    toggle('bioconductor')?.click()
+    await frame()
+    expect(toggle('pypi')?.getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('lets a card be dragged in any order: the drag brings your order back', async () => {
+    mount()
+    const sort = document.querySelector<HTMLSelectElement>('.view-sort')
+    if (sort !== null) sort.value = 'activity'
+    sort?.dispatchEvent(new Event('change', { bubbles: true }))
+    await frame()
+    const grip = card('koszullab/metaTOR')?.querySelector<HTMLElement>('.card-grip')
+    expect(grip?.getAttribute('draggable')).toBe('true')
+    if (grip !== null && grip !== undefined) drag('dragstart', grip)
+    await frame()
+    expect(document.querySelector<HTMLSelectElement>('.view-sort')?.value).toBe('manual')
+    // Entering the board as a card is dragged is taken, so the drag is never refused.
+    const entering = new MouseEvent('dragenter', { bubbles: true, cancelable: true })
+    card('js2264/metacooler')?.dispatchEvent(entering)
+    expect(entering.defaultPrevented).toBe(true)
+    drag('dragend', document.querySelector('.board') as Element)
+  })
+
+  it('names every branch with a link to the repository at that branch', () => {
+    mount()
+    const chips = [...document.querySelectorAll<HTMLAnchorElement>('.branch-chip')]
+    expect(chips.length).toBeGreaterThan(0)
+    for (const chip of chips) expect(chip.href).toMatch(/^https:\/\/github\.com\/[^/]+\/[^/]+\/tree\//)
+    expect(document.querySelector('a[href*="/compare/"]')).toBeNull()
   })
 
   it('greys the recently closed pull requests, and leaves them out with only open', () => {
     mount()
-    press('p')
+    press('w', 'KeyW')
     expect(document.querySelectorAll('.pull-list.is-closed .pull-row.is-closed').length).toBeGreaterThan(0)
     const toggle = document.querySelector<HTMLButtonElement>('[data-morph="toggle-open"]')
     expect(toggle?.getAttribute('aria-pressed')).toBe('false')
@@ -210,7 +285,7 @@ describe('the window', () => {
     await frame()
     const order = engine.snapshot().layout.order
     expect(order.indexOf('koszullab/metaTOR')).toBe(order.indexOf('meta:HiCverse') + 1)
-    press('a')
+    press('e', 'KeyE')
     const keys = [...document.querySelectorAll('.board > [data-key]')].map((node) => node.getAttribute('data-key'))
     expect(keys.indexOf('koszullab/metaTOR')).toBeGreaterThan(keys.indexOf('meta:HiCverse'))
   })
@@ -335,7 +410,7 @@ describe('the window', () => {
     document.querySelector<HTMLButtonElement>('.modal-panel .btn-close')?.click()
     press('?')
     const keys = [...document.querySelectorAll('.shortcuts-list kbd')].map((node) => node.textContent)
-    expect(keys).toEqual(expect.arrayContaining(['c', 'p', 'a', '\\', '1', '2', '3', '4']))
+    expect(keys).toEqual(expect.arrayContaining(['q', 'w', 'e', '\\', '1', '2', '3', '4']))
   })
 
   it('opens the inbox on n, picks a repository from it, and Escape puts it down before it lets go of anything', async () => {

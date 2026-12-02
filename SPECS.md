@@ -296,15 +296,17 @@ A card is drawn again only when its repository's state changed, and then patched
 than replaced (§6.5); a card that changed while on screen glows for a moment. Every name on a card
 is a link to it on GitHub, in a new tab (in the desktop app, the system browser).
 
-### 5.1 Commits (`c`)
+### 5.1 Commits (`q`)
 
 The latest commits of one branch — each with its checks' ring, its short SHA, its headline, its
 author and its age — and a dropdown of every branch read. **The branch shown first is the one that
 moved most recently**: the default branch on a quiet day, the feature branch on a busy one. Picking
 another keeps it for that card until the app reloads. Under the list, the other branches that moved
-lately, each with how far ahead and behind the default branch it is, linked to the comparison.
+lately, each with how far ahead and behind the default branch it is. A branch's name, here and
+wherever it is drawn (Tree, Triage), goes to the repository at that branch on GitHub
+(`/tree/<branch>`). A branch picked in the dropdown is drawn at once.
 
-### 5.2 Pull requests (`p`)
+### 5.2 Pull requests (`w`)
 
 Every open pull request — its checks, number, title, author, review state (approved, changes
 requested, waiting for review, draft), conflicts, size and comments — people's first, newest first.
@@ -320,7 +322,7 @@ At the head of the view, two cards that are not a repository, **the queues**: *r
 from you*, anywhere on GitHub, and *your pull requests elsewhere* — open, yours, in repositories ght
 does not track, such as the upstream of a fork.
 
-### 5.3 Actions (`a`)
+### 5.3 Actions (`e`)
 
 Every run going now, on any branch, with its jobs counted and its clock running; then one row per
 workflow with the strip of its last runs **on the default branch**, oldest to newest; then the
@@ -328,7 +330,9 @@ latest runs on every other branch. Logs stay on GitHub: every ring is a link to 
 
 ### 5.4 The top bar
 
-Each view's own filters and viewing options, kept per view: a filter box (`/`), the owner, forks on
+Each view's own filters and viewing options, kept per view: a filter box (`/`), the owner, the
+registries — PyPI, Bioconductor, bioconda, each with its mark and its name, several lit at once, a
+repository staying when it has a package on any lit one (as the registries say it, §3.5) — forks on
 or off; then the view's own — the branch strip and the bots' commits (commits); only open, only
 mine, drafts, the bots folded (pull requests); only repositories with a workflow, only the failing
 ones, the default branch only (Actions); and the order — **your order** (§5.5), most recent first,
@@ -344,8 +348,8 @@ placed by hand — moved, put back from the drawer, in a metarepo — is on it w
 taken off in the drawer is off it whatever its activity, still tracked, polled as cold.
 
 **Your order** is one order for every view, kept in the configuration (§3.4). The other orders
-rearrange the board for a while and leave it as it was; cards move by hand only in yours, and a
-card's grip says so otherwise.
+rearrange the board for a while and leave it as it was; cards move by hand only in yours, so a
+drag started in another order brings yours back first, and the drop lands in it.
 
 **By hand.** Every card and every metarepo has a grip, the only place a drag starts, so a drag never
 begins on a link. Dropped near the left or right edge of a card, a card goes before or after it;
@@ -470,14 +474,14 @@ view draws itself afresh off the page and the drawing is **morphed** into what i
 (`src/ui/morph.ts`), keeping every element that is still the same thing and bringing only its
 text and attributes up to date. So the element under the pointer keeps its tooltip, and a dropdown
 stays open through any number of syncs; a card whose dropdown has the keyboard is not touched at
-all until it lets go. What the reader did is never undone by a sync: a fold opened, a field's
+all until it lets go — except to draw what was just picked in it, at once. What the reader did is never undone by a sync: a fold opened, a field's
 text, an animation running. The toolbar is built once; only what changed in it is patched.
 
 ## 7. Keys
 
 | key | does |
 | --- | --- |
-| `c` `p` `a` | commits, pull requests, Actions |
+| `q` `w` `e` | commits, pull requests, Actions — the first keys under the left hand, matched by their place, so they are the same three keys on any layout |
 | `\` | the repository drawer |
 | `n` | the inbox (§6.3) |
 | `f` | the activity feed |
@@ -540,9 +544,12 @@ other machines needs a login in front of it, and is not done.
 chromokit's tokens and components (`--cx-*`, `.cx-ring`, `.cx-badge`, `.cx-chip`, `.cx-kv`…) with a
 bolder dashboard on top: the default branch's state as a stripe along each card's top, a running
 workflow's stripe and dot that move, a glow on a card that changed, a lift under the pointer, a
-dotted board; a metarepo as a tray across it, or, folded, a card with the others stacked behind. **Each colour means one thing**: `--cx-state-*` what a job is doing (with the ring's
+dotted board; a metarepo as a tray across it, or, folded, a card with the others stacked behind.
+**The selection** stands as it is while every other card steps back to half its opacity (most of
+the way forward under the pointer); a repository folded into a metarepo has that metarepo's card
+stand for it; none selected, and nothing steps back and nothing keeps a mark. **Each colour means one thing**: `--cx-state-*` what a job is doing (with the ring's
 shape and its word, never colour alone), `--cx-ok` / `--cx-warn` / `--cx-danger` an outcome
-(approved, changes requested, conflicts), `--cx-accent` what can be acted on and what is selected,
+(approved, changes requested, conflicts), `--cx-accent` what can be acted on,
 the plot series to tell people apart in a monogram. Light and dark, by the system or by choice.
 
 ## 11. What comes next

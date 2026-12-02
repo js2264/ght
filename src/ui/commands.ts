@@ -13,8 +13,10 @@ import type { IconName } from './icons'
  * Every key the app answers, in one object, so a button's tooltip and the
  * registry cannot disagree about it.
  *
- * - **The views are letters**: `c`, `p`, `a` — commits, pull requests,
- *   Actions — the first letter of each, as the brief named them.
+ * - **The views are the first keys under the left hand**: `q` `w` `e` —
+ *   commits, pull requests, Actions — and under them `a` `s`, issues and
+ *   releases; matched by their place, so on any layout they are the same
+ *   keys (src/ui/keys.ts).
  * - **The columns are the digit row, by place**: `1` and `2` the two columns
  *   left of the board, `3` and `4` the two right of it (SPECS §6.2), as
  *   chromosomix folds its columns.
@@ -22,9 +24,9 @@ import type { IconName } from './icons'
  *   collide with a view's letter, as chromosomix's store drawer is.
  */
 export const KEYS = {
-  commits: 'c',
-  pulls: 'p',
-  actions: 'a',
+  commits: '@q',
+  pulls: '@w',
+  actions: '@e',
   drawer: '\\',
   left1: '1',
   left2: '2',

@@ -53,7 +53,7 @@ function chip(ref: GraphRef, state: RepoState): HTMLElement {
   }
   if (ref.kind === 'tag') return link(`${repo.url}/releases/tag/${pathOf(ref.name)}`, { class: 'graph-ref is-tag', title: `Tag ${ref.name}` }, icon('tag', { size: 11 }), ref.name)
   const isDefault = ref.name === repo.defaultBranch
-  return link(isDefault ? `${repo.url}/tree/${pathOf(ref.name)}` : `${repo.url}/compare/${pathOf(repo.defaultBranch)}...${pathOf(ref.name)}`, { class: `graph-ref is-branch${isDefault ? ' is-default' : ''}`, title: isDefault ? `${ref.name}, the default branch` : `Branch ${ref.name}: compare with ${repo.defaultBranch}` }, icon('git-branch', { size: 11 }), ref.name)
+  return link(`${repo.url}/tree/${pathOf(ref.name)}`, { class: `graph-ref is-branch${isDefault ? ' is-default' : ''}`, title: isDefault ? `${ref.name}, the default branch, on GitHub` : `${repo.key} at ${ref.name}, on GitHub` }, icon('git-branch', { size: 11 }), ref.name)
 }
 
 /** The order chips stand in: the default branch, other branches, pull requests, tags. */

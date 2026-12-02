@@ -17,14 +17,21 @@
  * behind it. Every handler reads the filters when it runs.
  */
 
-import type { Snapshot } from '../../model'
+import type { Registry, Snapshot } from '../../model'
 import { now } from '../../clock'
 import { el } from '../dom'
 import { icon, type IconName } from '../icons'
 import { keyCap, withKey } from '../keys'
 import { KEYS } from '../commands'
 import { setChildren } from '../morph'
-import type { Filters, Sort, View } from './filters'
+import { REGISTRIES, type Filters, type Sort, type View } from './filters'
+
+/** Each registry's toggle: its mark (bioconda's is conda's, which Simple Icons has), its name, and what it narrows to. */
+const REGISTRY_TOGGLES: Record<Registry, { icon: IconName; name: string; title: string }> = {
+  pypi: { icon: 'pypi', name: 'PyPI', title: 'Published on PyPI' },
+  bioconductor: { icon: 'bioconductor', name: 'Bioconductor', title: 'Published on Bioconductor' },
+  bioconda: { icon: 'anaconda', name: 'bioconda', title: 'Published on bioconda' },
+}
 
 export interface ToolbarOptions {
   onChange(filters: Filters): void
@@ -59,6 +66,8 @@ export class Toolbar {
   private readonly density: HTMLButtonElement
   private readonly refresh: HTMLButtonElement
   private readonly owners = el('div', { class: 'cx-segmented owner-switch', attrs: { role: 'group', 'aria-label': 'Owner' } })
+  /** The registries, several at once: a repository with a package on any lit one stays. */
+  private readonly registries = el('div', { class: 'cx-segmented registry-switch', attrs: { role: 'group', 'aria-label': 'Published on' } })
   private readonly common = el('div', { class: 'view-group' })
   private readonly own = el('div', { class: 'view-group' })
   private view: View | null = null
@@ -109,6 +118,7 @@ export class Toolbar {
         { class: 'view-controls' },
         el('label', { class: 'view-find' }, icon('search', { size: 14, class: 'view-find-mark' }), this.search, keyCap(KEYS.find, 'view-find-key')),
         this.owners,
+        this.registries,
         this.common,
         el('span', { class: 'view-sep', attrs: { 'aria-hidden': 'true' } }),
         this.own,
@@ -191,6 +201,26 @@ export class Toolbar {
         const node = el('button', { type: 'button', text: owner === '' ? 'all' : owner, attrs: { 'aria-pressed': String(filters.owner === owner), 'data-morph': `owner-${owner}` } })
         node.addEventListener('click', () => {
           if (this.filters !== null) this.change({ ...this.filters, owner })
+        })
+        return node
+      }),
+    )
+    setChildren(
+      this.registries,
+      ...REGISTRIES.map((registry) => {
+        const on = filters.registries.includes(registry)
+        const words = REGISTRY_TOGGLES[registry]
+        const node = el(
+          'button',
+          { type: 'button', title: on ? `${words.title}: on. Click to leave it out` : `${words.title}: only the repositories with a package there, with the others lit`, attrs: { 'aria-pressed': String(on), 'data-morph': `registry-${registry}` } },
+          icon(words.icon, { size: 13, class: 'registry-mark' }),
+          words.name,
+        )
+        node.addEventListener('click', () => {
+          const current = this.filters
+          if (current === null) return
+          const next = current.registries.includes(registry) ? current.registries.filter((each) => each !== registry) : REGISTRIES.filter((each) => each === registry || current.registries.includes(each))
+          this.change({ ...current, registries: next })
         })
         return node
       }),

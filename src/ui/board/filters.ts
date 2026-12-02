@@ -14,18 +14,23 @@
  * that order, and a frame moves as one card in them.
  */
 
-import type { Layout, Metarepo, Pull, RepoState } from '../../model'
+import type { Layout, Metarepo, Pull, Registry, RepoState } from '../../model'
 import { STATE_RANK, worst } from '../../engine/states'
 import { boardEntries, members } from '../../layout'
 import { readPref, writePref } from '../dom'
 
 export type View = 'commits' | 'pulls' | 'actions'
 
+/** The registries a view can be narrowed to, in the order their toggles stand. */
+export const REGISTRIES: Registry[] = ['pypi', 'bioconductor', 'bioconda']
+
 export type Sort = 'manual' | 'activity' | 'name' | 'failing'
 
 export interface Filters {
   /** An owner's login, or `''` for every owner. */
   owner: string
+  /** Only the repositories with a package on one of these registries; none: every repository (SPECS §5.4). */
+  registries: Registry[]
   /** Words a repository's name or description must contain. Not stored: a search is for now. */
   query: string
   forks: boolean
@@ -52,6 +57,7 @@ export interface Filters {
 
 const BASE: Filters = {
   owner: '',
+  registries: [],
   query: '',
   forks: true,
   sort: 'manual',
@@ -83,6 +89,10 @@ export function loadFilters(view: View): Filters {
     for (const key of Object.keys(out) as Array<keyof Filters>) {
       const value = parsed[key]
       if (key === 'query') continue
+      if (key === 'registries') {
+        out.registries = Array.isArray(value) ? REGISTRIES.filter((registry) => (value as unknown[]).includes(registry)) : []
+        continue
+      }
       if (typeof value === typeof out[key]) (out as unknown as Record<string, unknown>)[key] = value
     }
     if (!['manual', 'activity', 'name', 'failing'].includes(out.sort)) out.sort = 'manual'
@@ -117,6 +127,7 @@ export function pullsShown(state: RepoState, filters: Filters, me: string | null
 export function passes(state: RepoState, view: View, filters: Filters, me: string | null, at: number): boolean {
   const repo = state.repo
   if (filters.owner !== '' && repo.owner !== filters.owner) return false
+  if (filters.registries.length > 0 && !state.packages.some((pkg) => filters.registries.includes(pkg.registry))) return false
   if (!filters.forks && repo.fork) return false
   const query = filters.query.trim().toLowerCase()
   if (query !== '' && !`${repo.key} ${repo.description}`.toLowerCase().includes(query)) return false
@@ -169,7 +180,7 @@ export function arrange(repos: RepoState[], layout: Layout, view: View, filters:
     // An empty frame stands only where nothing narrows the board: it is
     // where repositories are dropped, and a filter should not make it look
     // like one that has nothing in it.
-    const narrowed = filters.owner !== '' || filters.query !== '' || !filters.forks || view !== 'commits'
+    const narrowed = filters.owner !== '' || filters.registries.length > 0 || filters.query !== '' || !filters.forks || view !== 'commits'
     if (shown.length === 0 && narrowed) continue
     items.push({ kind: 'meta', meta, members: shown })
   }
