@@ -42,6 +42,11 @@ brew install gh
 gh auth login
 ```
 
+**On the site**, <https://js2264.github.io/ght/>: **sign in** with a GitHub token, and the page reads
+your own repositories from the tab, as the desktop app does with gh's — kept in the browser until
+you sign out (in About). A tab cannot forward webhooks, clone histories (Tree reads them through
+GitHub instead) or read Bioconductor.
+
 **In a browser**, from a clone:
 
 ```bash

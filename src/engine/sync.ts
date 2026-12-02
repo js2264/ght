@@ -62,6 +62,10 @@ export interface EngineOptions {
   registries?: Registries
   /** Webhook forwarding (SPECS §3.7); none, and every change waits for its poll. */
   hooks?: Forwarder
+  /** Running in a browser tab, signed in with a token (SPECS §2.3): requests a cross-origin preflight lets through. */
+  browser?: boolean
+  /** Why this engine forwards no webhooks, when it cannot: said where the configuration asks for some. */
+  hooksAbsent?: string
 }
 
 const SECOND = 1000
@@ -141,7 +145,7 @@ export class GitHubEngine implements EngineClient {
   private readonly trouble = { signedOut: '', offline: '', rate: '', budget: '', owners: '' }
 
   constructor(private readonly options: EngineOptions) {
-    this.github = new GitHub({ token: options.token, ...(options.fetch === undefined ? {} : { fetch: options.fetch }), onRate: (resource, budget) => this.onRate(resource, budget) })
+    this.github = new GitHub({ token: options.token, browser: options.browser === true, ...(options.fetch === undefined ? {} : { fetch: options.fetch }), onRate: (resource, budget) => this.onRate(resource, budget) })
     this.registries = options.registries ?? new Registries(options.fetch === undefined ? {} : { fetch: options.fetch })
     const empty = emptySnapshot('github')
     this.state = {
@@ -701,7 +705,7 @@ export class GitHubEngine implements EngineClient {
       return
     }
     if (forwarder === undefined) {
-      set({ state: 'unavailable', message: 'This engine forwards no webhooks.', repos: [] })
+      set({ state: 'unavailable', message: this.options.hooksAbsent ?? 'This engine forwards no webhooks.', repos: [] })
       return
     }
     if (this.hookReason === undefined) {

@@ -6,9 +6,11 @@
  * - In a page `ght serve` handed out, the engine runs in the server: the page
  *   mirrors it over `/api/snapshot` and the `/api/events` stream.
  * - Everywhere else — the site, its archived copies, its previews, a plain
- *   `npm run dev` — there is no engine to mirror, and the demo runs in the
- *   page. `?still` stops its simulation and `?now=<ISO>` fixes its clock, for
- *   pictures that must come out the same twice.
+ *   `npm run dev` — there is no engine to mirror. Signed in with a token kept
+ *   in this browser (src/app/web.ts, SPECS §2.3), the engine runs in the page;
+ *   otherwise the demo does. `?still` stops the demo's simulation and
+ *   `?now=<ISO>` fixes its clock, for pictures that must come out the same
+ *   twice; `?demo` and `?still` show the demo whatever is kept.
  */
 
 import type { Action, ActionResult, Change, ConfigPatch, Snapshot } from '../model'
@@ -17,6 +19,7 @@ import { fixClock } from '../clock'
 import { DemoEngine } from '../demo/engine'
 import { Mirror, type EngineClient } from '../engine/client'
 import { normalizeLayout } from '../layout'
+import { browserEngine, storedToken } from './web'
 
 /**
  * A layout is applied to the page's copy at once, then sent: a drag lands
@@ -182,6 +185,12 @@ export function connect(): EngineClient {
   if (TARGET === 'desktop') return window.ghtDesktop !== undefined ? new DesktopClient(window.ghtDesktop) : new BrokenBridge()
   if (TARGET === 'server' || DEV_API === 'server') return new ServerClient()
   const params = new URLSearchParams(window.location.search)
+  const token = params.has('still') || params.has('demo') ? null : storedToken()
+  if (token !== null) {
+    const engine = browserEngine(token)
+    engine.start()
+    return engine
+  }
   const at = params.get('now')
   if (at !== null && Number.isFinite(Date.parse(at))) fixClock(Date.parse(at))
   const demo = new DemoEngine({ still: params.has('still') })

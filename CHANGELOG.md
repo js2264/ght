@@ -74,6 +74,10 @@ protects is the configuration file and the address bar's `#view/owner/name`.
 - **Releases** (`t`, SPECS §5.7): the latest release, the commits the default branch holds since it
   (one small GraphQL comparison, only when either moved), a draft waiting, what each registry serves
   and whether it is behind, and the releases before; *only released*, *unreleased commits*.
+- **The site signed in with a token** (SPECS §2.3): *sign in* asks for a GitHub token, checks it,
+  keeps it in the browser (and says who else can read it there), and runs the engine in the page —
+  the board, the inbox, the actions, as the desktop app has them; Tree reads histories through
+  GitHub's API; no webhooks, no Bioconductor in a tab. *Sign out* forgets it.
 - **The actions** (SPECS §3.8), each confirmed in a dialog that says what will happen and done by
   the engine: re-run a run's failed jobs, cancel a run, start a workflow by hand with the inputs its
   file declares, approve and merge a pull request (the methods its repository allows, a caution

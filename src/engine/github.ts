@@ -67,6 +67,12 @@ export type Resource = 'core' | 'graphql' | 'search'
 export interface GitHubOptions {
   token: string
   fetch?: typeof fetch
+  /**
+   * Running in a browser tab (SPECS §2.3): only the headers a cross-origin
+   * preflight is sure to let through — no `user-agent`, which a page cannot
+   * set, and no API version, which is GitHub's default anyway.
+   */
+  browser?: boolean
   /** Told of every bucket's state, from the headers of every response. */
   onRate?(resource: Resource, budget: Budget): void
 }
@@ -85,8 +91,7 @@ export class GitHub {
     return {
       accept: 'application/vnd.github+json',
       authorization: `Bearer ${this.options.token}`,
-      'x-github-api-version': '2022-11-28',
-      'user-agent': 'ght',
+      ...(this.options.browser === true ? {} : { 'x-github-api-version': '2022-11-28', 'user-agent': 'ght' }),
       ...extra,
     }
   }

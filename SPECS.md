@@ -12,9 +12,12 @@ and CHANGELOG.md's Unreleased list, in the same commit (CLAUDE.md).
 ## 1. Constraints
 
 1. **The token is `gh`'s.** ght never asks for a token, never stores one, and never lets one reach
-   a page: it runs `gh auth token` in the process that talks to GitHub (§3.1).
+   a page: it runs `gh auth token` in the process that talks to GitHub (§3.1). The one exception is
+   the site, which has no process to run gh in: there the reader may give it a token of their own,
+   which it keeps in the browser and says who else can read it there (§2.3).
 2. **The page never talks to GitHub.** Every request is made by the engine, in Node — the desktop
-   app's main process or `ght serve` — and the page receives plain data (§2).
+   app's main process or `ght serve` — and the page receives plain data (§2). On the site signed in
+   with a token, the same engine runs in the page (§2.3).
 3. **Polling costs nothing when nothing changed.** Every REST poll is conditional (§3.2), so the
    budget is spent on change, not on time.
 4. **chromokit's look and rules.** Every colour is a `--cx-*` token and means one thing; a state is
@@ -71,6 +74,34 @@ sample. Its activity feed is read off its board like the desktop's (§6.3).
 
 `?still` stops the simulation and `?now=<ISO>` fixes the clock, so a picture comes out the same
 twice (`scripts/ui-gallery.mjs`).
+
+### 2.3 The site, signed in
+
+GitHub Pages runs no process that could hold a token, so on the site the reader may give one: **sign
+in**, in the header (and in About and the palette), asks for a token — a classic one with gh's
+scopes (`repo`, `read:org`, `workflow`), linked to GitHub's form filled in; a fine-grained one works,
+but GitHub shows notifications only to a classic one — checks it with GitHub (`/user`), keeps it,
+and opens the page again signed in (`src/app/web.ts`, `src/ui/SignIn.ts`). It is **kept in this
+browser** (`localStorage`), so the site opens signed in, and the dialog says that every page of
+the origin can read it there — the reader's other Pages sites, this site's previews. **Sign out**
+(About, the palette) forgets it, and the board and the lists kept beside it.
+
+Signed in, the engine the desktop app runs in its main process runs in the page, with the browser's
+`fetch` and only the headers a cross-origin preflight lets through (no user agent, no API version);
+what it cannot do there, it says:
+
+- **No webhooks**: forwarding them takes gh (§3.7).
+- **No clone**: Tree reads the history through GitHub's API instead (`src/engine/remote-history.ts`)
+  — the refs, judged by the same rule (§3.6), then the commits of the drawn ones in one query, the
+  default branch's 120 newest and 30 of each other, fifteen refs at most — a few GraphQL points each
+  time the selection, its branches or its pull requests move.
+- **No Bioconductor**: its pages say nothing of other origins, so a tab may not read them; its
+  package is listed with that sentence. The other registries are asked without conditions, which
+  would need a preflight they do not answer: the browser's own cache asks instead.
+- **The configuration** — the owners, the lists, the board — is kept in the browser beside the
+  token, and Settings says so.
+
+`?demo` and `?still` show the demo whatever is kept.
 
 ## 3. The engine
 

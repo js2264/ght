@@ -119,6 +119,8 @@ const LUCIDE = [
   'square',
   'play',
   'check-check',
+  'log-in',
+  'log-out',
 ]
 
 /** Brand marks, from Simple Icons, drawn filled: GitHub's, and the registries' for the package filters (bioconda's own is not there: conda's stands for it). */
