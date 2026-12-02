@@ -1,6 +1,13 @@
 {
-  "latest": "914217a",
+  "latest": "4786b33",
   "versions": [
+    {
+      "commit": "4786b33",
+      "version": "0.1.0",
+      "date": "2026-12-02T19:08:59+01:00",
+      "subject": "Step 6: the full-window Tree, working clones where git does the work, and every change a commit made (#7)",
+      "tag": ""
+    },
     {
       "commit": "914217a",
       "version": "0.1.0",
