@@ -22,6 +22,7 @@ import { now } from '../clock'
 import { demoQueues, demoRepos, DEPENDABOT, OWNER, rng, sha } from './data'
 import { demoGraph } from './graph'
 import { demoHooks, demoInbox, pullNotice, runNotice, sortNotices } from './inbox'
+import { checksOf, demoChecks, demoCounts } from './checks'
 
 /** Where the demo keeps the board's layout: this browser, as the site has no file to write. */
 const LAYOUT_KEY = 'ght:demo:layout'
@@ -149,6 +150,10 @@ export class DemoEngine implements EngineClient {
             : { ...run, state: 'queued', attempt: run.attempt + 1, updatedAt: stamp, startedAt: stamp, jobs: { done: 0, total: run.jobs?.total ?? 3, failed: 0 } }
         change({ ...state, runs: state.runs.map((each) => (each.id === run.id ? moved : each)) })
         return sample(action.kind === 'cancel-run' ? `${run.name} #${run.number} is cancelled.` : `The failed jobs of ${run.name} #${run.number} are running again.`)
+      }
+      case 'checks': {
+        const checks = state === undefined ? null : demoChecks(state, action.sha)
+        return checks === null ? refuse('ght does not know that commit.') : Promise.resolve({ ok: true, message: '', checks })
       }
       case 'workflow-inputs': {
         const flow = state?.workflows.find((each) => each.id === action.workflow)
@@ -407,7 +412,7 @@ export class DemoEngine implements EngineClient {
       const run = state.runs.find((candidate) => candidate.branch === branch.name)
       const head = branch.commits[0]
       if (run === undefined || head === undefined || head.checks === run.state) return branch
-      return { ...branch, commits: [{ ...head, checks: run.state }, ...branch.commits.slice(1)] }
+      return { ...branch, commits: [{ ...head, checks: run.state, counts: demoCounts(run.state, head.counts?.total ?? checksOf(state.workflows.length)) }, ...branch.commits.slice(1)] }
     })
   }
 
@@ -427,6 +432,7 @@ export class DemoEngine implements EngineClient {
       date: iso(at),
       url: `${state.repo.url}/commit/${hash}`,
       checks: 'queued' as JobState,
+      counts: demoCounts('queued', checksOf(state.workflows.length)),
     }
     const branches = state.branches
       .map((branch) =>
@@ -503,6 +509,8 @@ export class DemoEngine implements EngineClient {
       base: state.repo.defaultBranch,
       review: 'required',
       checks: 'running',
+      counts: demoCounts('running', checksOf(state.workflows.length)),
+      headSha: sha(this.random),
       mergeable: true,
       additions: 2,
       deletions: 2,

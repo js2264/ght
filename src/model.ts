@@ -71,6 +71,26 @@ export interface Commit {
   url: string
   /** The combined state of its checks, `never` when it has none. */
   checks: JobState
+  /** How many of its checks are fine of how many, `null` when unknown (SPECS §5.1). */
+  counts: CheckCounts | null
+}
+
+/**
+ * How many of a commit's checks are fine — passed, skipped or neutral, as
+ * GitHub's own summary counts them — of how many there are.
+ */
+export interface CheckCounts {
+  ok: number
+  total: number
+}
+
+/** One check of a commit (SPECS §5.1): a workflow's job, or a status another service set. */
+export interface CheckItem {
+  name: string
+  /** The workflow it is a job of, when it is one. */
+  workflow: string | null
+  state: JobState
+  url: string | null
 }
 
 export interface Branch {
@@ -112,6 +132,10 @@ export interface Pull {
   base: string
   review: ReviewState
   checks: JobState
+  /** How many of its head's checks are fine of how many, `null` when unknown. */
+  counts: CheckCounts | null
+  /** Its head commit: whose checks a hover lists. `''` when unknown. */
+  headSha: string
   /** `false` when GitHub says it conflicts with its base, `null` while it is computing. */
   mergeable: boolean | null
   additions: number
@@ -257,6 +281,7 @@ export type Action =
   | { kind: 'rerun-failed'; repo: string; run: number }
   | { kind: 'cancel-run'; repo: string; run: number }
   | { kind: 'workflow-inputs'; repo: string; workflow: number }
+  | { kind: 'checks'; repo: string; sha: string }
   | { kind: 'dispatch'; repo: string; workflow: number; ref: string; inputs: Record<string, string> }
   | { kind: 'mark-read'; thread: string }
   | { kind: 'mark-all-read' }
@@ -269,6 +294,8 @@ export interface ActionResult {
   message: string
   /** For `workflow-inputs`: what the workflow asks for. */
   inputs?: WorkflowInput[]
+  /** For `checks`: a commit's checks, one by one. */
+  checks?: CheckItem[]
 }
 
 /** Where a package is published: the three registries ght reads (SPECS §3.5). */

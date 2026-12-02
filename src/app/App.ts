@@ -34,6 +34,7 @@ import { StatusBar } from '../ui/StatusBar'
 import { confirmApprove, confirmCancel, confirmMarkAllRead, confirmMerge, confirmRerun, openDispatch, type Actor } from '../ui/confirm'
 import { toast } from '../ui/toast'
 import { openSignIn, signOut } from '../ui/SignIn'
+import { ChecksCard } from '../ui/checksCard'
 import { ThemeToggle } from '../ui/ThemeToggle'
 import { versionPicker } from '../ui/VersionPicker'
 import { REPO_URL, TARGET, buildLine } from '../version'
@@ -208,6 +209,8 @@ export class App {
       queueMicrotask(() => this.board.select(key, true))
     }
     window.addEventListener('keydown', (event) => this.onKey(event))
+    // A commit's checks, one by one, over its ring.
+    void new ChecksCard((action) => this.engine.act(action))
     // Every action's button, wherever it is drawn: a card, a column, the inbox (SPECS §3.8).
     this.el.addEventListener('click', (event) => {
       const node = (event.target as HTMLElement).closest<HTMLElement>('[data-act]')

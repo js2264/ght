@@ -74,6 +74,10 @@ protects is the configuration file and the address bar's `#view/owner/name`.
 - **Releases** (`t`, SPECS §5.7): the latest release, the commits the default branch holds since it
   (one small GraphQL comparison, only when either moved), a draft waiting, what each registry serves
   and whether it is behind, and the releases before; *only released*, *unreleased commits*.
+- **How many checks are fine, and which** (SPECS §5.1, §5.2): beside every commit's and pull
+  request's ring, *4/5*; under the pointer, each check with its job, its workflow and its state,
+  linked to its run — read when the pointer rests on the ring, one query for that commit.
+- **A failure is a filled square with rounded corners**, a pass a filled dot: no more struck circle.
 - **The site signed in with a token** (SPECS §2.3): *sign in* asks for a GitHub token, checks it,
   keeps it in the browser (and says who else can read it there), and runs the engine in the page —
   the board, the inbox, the actions, as the desktop app has them; Tree reads histories through

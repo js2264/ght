@@ -39,6 +39,10 @@ export function checkAction(value: unknown, tracked: (key: string) => boolean): 
       const run = whole(body['run'])
       return run === null ? 'No run was named.' : { kind, repo, run }
     }
+    case 'checks': {
+      const sha = body['sha']
+      return typeof sha === 'string' && /^[0-9a-f]{40,64}$/.test(sha) ? { kind, repo, sha } : 'No commit was named.'
+    }
     case 'workflow-inputs': {
       const workflow = whole(body['workflow'])
       return workflow === null ? 'No workflow was named.' : { kind, repo, workflow }

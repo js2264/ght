@@ -10,7 +10,7 @@
  * The app is a map of where to go, and GitHub is where things are done.
  */
 
-import type { Branch, Commit, Issue, Metarepo, PackageInfo, Person, Pull, Release, RepoState, Run } from '../../model'
+import type { Branch, CheckCounts, Commit, Issue, JobState, Metarepo, PackageInfo, Person, Pull, Release, RepoState, Run } from '../../model'
 import { STATE_WORDS, isMoving, worst } from '../../engine/states'
 import { el, link } from '../dom'
 import type { IconName } from '../icons'
@@ -168,7 +168,7 @@ function commits(state: RepoState, filters: Filters, context: CardContext): HTML
   select.addEventListener('change', () => context.setBranch(repo.key, select.value))
 
   const list = branch.commits.filter((commit) => !filters.hideBots || !commit.author.bot).slice(0, filters.compact ? 4 : 6)
-  const rows = list.length === 0 ? [empty(branch.commits.length === 0 ? 'No commit read on this branch.' : 'Only bots committed here lately.')] : list.map((commit) => commitRow(commit))
+  const rows = list.length === 0 ? [empty(branch.commits.length === 0 ? 'No commit read on this branch.' : 'Only bots committed here lately.')] : list.map((commit) => commitRow(commit, repo.key))
 
   const others = state.branches.filter((candidate) => candidate.name !== branch.name).slice(0, 4)
   const parts: Array<HTMLElement | null> = [
@@ -188,11 +188,25 @@ function commits(state: RepoState, filters: Filters, context: CardContext): HTML
   return parts.filter((node): node is HTMLElement => node !== null)
 }
 
-function commitRow(commit: Commit): HTMLElement {
+/**
+ * A commit's checks as a ring and how many are fine of how many — *3/4* —
+ * and, under the pointer, each of them (src/ui/checksCard.ts).
+ */
+export function checksMark(state: JobState, counts: CheckCounts | null, repo: string, sha: string): HTMLElement {
+  const words = counts === null ? `Checks: ${STATE_WORDS[state]}` : `Checks: ${STATE_WORDS[state]} — ${counts.ok} of ${counts.total} fine`
+  return el(
+    'span',
+    { class: 'checks-mark', attrs: { 'aria-label': words }, dataset: sha === '' || state === 'never' ? {} : { checksRepo: repo, checksSha: sha, checksState: state } },
+    ring(state),
+    counts === null || counts.total === 0 ? null : el('span', { class: `check-count is-${state}`, text: `${counts.ok}/${counts.total}` }),
+  )
+}
+
+function commitRow(commit: Commit, repo: string): HTMLElement {
   return el(
     'li',
     { class: 'commit-row' },
-    ring(commit.checks, `Checks: ${STATE_WORDS[commit.checks]}`),
+    checksMark(commit.checks, commit.counts, repo, commit.sha),
     link(commit.url, { class: 'sha', text: shortSha(commit.sha), title: commit.sha }),
     link(commit.url, { class: 'commit-text', text: commit.headline, title: commit.headline }),
     who(commit.author),
@@ -271,7 +285,7 @@ export function pullRow(pull: Pull, withRepo = false): HTMLElement {
     el(
       'div',
       { class: 'pull-line' },
-      link(`${pull.url}/checks`, { class: 'pull-ring', title: `Checks: ${STATE_WORDS[pull.checks]}` }, ring(pull.checks)),
+      link(`${pull.url}/checks`, { class: 'pull-ring' }, checksMark(pull.checks, pull.counts, pull.repo, pull.headSha)),
       link(pull.url, { class: 'pull-number', text: withRepo ? `${pull.repo}#${pull.number}` : `#${pull.number}`, title: `${pull.repo}#${pull.number}` }),
       link(pull.url, { class: 'pull-title', text: pull.title, title: pull.title }),
     ),

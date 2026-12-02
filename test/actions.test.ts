@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { checkAction } from '../src/engine/actions'
+import { graphChecks, rollupCounts } from '../src/engine/map'
 import { dispatchInputs } from '../src/engine/workflows'
 import { GitHubEngine } from '../src/engine/sync'
 
@@ -23,6 +24,38 @@ describe('what the page may ask the engine to do', () => {
     expect(checkAction({ kind: 'mark-read', thread: 'drop table' }, tracked)).toMatch(/notification/)
     expect(checkAction({ kind: 'delete-everything', repo: 'js2264/ght' }, tracked)).toMatch(/does not know/)
     expect(checkAction('merge', tracked)).toMatch(/No repository/)
+  })
+})
+
+describe('a commit’s checks', () => {
+  it('counts the fine ones — passed, skipped, neutral — of all of them', () => {
+    expect(rollupCounts({ state: 'FAILURE', contexts: { totalCount: 6, checkRunCountsByState: [{ state: 'SUCCESS', count: 3 }, { state: 'SKIPPED', count: 1 }, { state: 'FAILURE', count: 1 }], statusContextCountsByState: [{ state: 'SUCCESS', count: 1 }] } })).toEqual({ ok: 5, total: 6 })
+    expect(rollupCounts(null)).toBeNull()
+  })
+
+  it('lists them one by one: a workflow’s jobs and other services’ statuses, linked only to https', () => {
+    const checks = graphChecks({
+      repository: {
+        object: {
+          statusCheckRollup: {
+            contexts: {
+              nodes: [
+                { __typename: 'CheckRun', name: 'test (3.12)', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: 'https://github.com/js2264/ght/actions/runs/1/job/2', checkSuite: { workflowRun: { workflow: { name: 'CI' } } } },
+                { __typename: 'CheckRun', name: 'lint', status: 'IN_PROGRESS', conclusion: null, detailsUrl: 'javascript:alert(1)', checkSuite: { workflowRun: null } },
+                { __typename: 'StatusContext', context: 'codecov/patch', state: 'SUCCESS', targetUrl: 'https://codecov.io/x' },
+              ],
+            },
+          },
+        },
+      },
+    })
+    expect(checks).toEqual([
+      { name: 'test (3.12)', workflow: 'CI', state: 'failed', url: 'https://github.com/js2264/ght/actions/runs/1/job/2' },
+      { name: 'lint', workflow: null, state: 'running', url: null },
+      { name: 'codecov/patch', workflow: null, state: 'done', url: 'https://codecov.io/x' },
+    ])
+    expect(checkAction({ kind: 'checks', repo: 'js2264/ght', sha: 'a'.repeat(40) }, (key) => key === 'js2264/ght')).toEqual({ kind: 'checks', repo: 'js2264/ght', sha: 'a'.repeat(40) })
+    expect(checkAction({ kind: 'checks', repo: 'js2264/ght', sha: 'HEAD~1' }, (key) => key === 'js2264/ght')).toMatch(/No commit/)
   })
 })
 

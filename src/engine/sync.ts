@@ -29,7 +29,7 @@ import type { HistoryStore } from './history'
 import { MAX_HOOKS, hookNews, type Forwarder } from './hooks'
 import { checkAction } from './actions'
 import { WORKFLOW_FILE_QUERY, dispatchInputs } from './workflows'
-import { INFO_QUERY, PULLS_QUERY, REFS_QUERY, UNRELEASED_QUERY, graphBranches, graphInfo, graphPulls, graphUnreleased, restIssues, restJobs, restNotices, restPerson, restReleases, restRepo, restRuns, restWorkflows, searchPull } from './map'
+import { CHECKS_QUERY, INFO_QUERY, PULLS_QUERY, REFS_QUERY, UNRELEASED_QUERY, graphChecks, graphBranches, graphInfo, graphPulls, graphUnreleased, restIssues, restJobs, restNotices, restPerson, restReleases, restRepo, restRuns, restWorkflows, searchPull } from './map'
 import { Registries } from './registries'
 import { drawsRef, judgeBranches, maskSignature } from '../branches'
 import { budgetFactor, nextDue, tierOf, type Part } from './schedule'
@@ -280,6 +280,11 @@ export class GitHubEngine implements EngineClient {
         poll(action.repo, 'runs')
         poll(action.repo, 'runs', 4000)
         return { ok: true, message: action.kind === 'cancel-run' ? `${name} is being cancelled.` : `The failed jobs of ${name} are running again.` }
+      }
+      case 'checks': {
+        // A question, not an action: a commit's checks, for the hover over its ring.
+        const [owner, name] = action.repo.split('/')
+        return { ok: true, message: '', checks: graphChecks(await this.github.graphql<unknown>(CHECKS_QUERY, { owner, name, oid: action.sha })) }
       }
       case 'workflow-inputs': {
         const flow = this.get(action.repo)?.workflows.find((each) => each.id === action.workflow)

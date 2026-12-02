@@ -128,7 +128,7 @@ What each part polls:
 
 | part | the poll (REST, conditional) | the detail, on change |
 | --- | --- | --- |
-| branches | `/repos/{o}/{r}/branches` | GraphQL: the twelve most recently moved branches and the default one, each with its ten latest commits, their checks, and how far ahead and behind the default branch it is |
+| branches | `/repos/{o}/{r}/branches` | GraphQL: the twelve most recently moved branches and the default one, each with its ten latest commits, their checks and how many of them are fine of how many (counted by state, one context each), and how far ahead and behind the default branch it is; a commit's checks one by one only when its ring is pointed at (§5.1) |
 | pulls | `/repos/{o}/{r}/pulls?state=open` | GraphQL: every open pull request's review decision, mergeability, checks, size, labels; and the six most recently closed or merged |
 | runs | `/repos/{o}/{r}/actions/runs` | — the list is the data |
 | jobs | `/repos/{o}/{r}/actions/runs/{id}/jobs`, for a running run | — |
@@ -355,8 +355,12 @@ is a link to it on GitHub, in a new tab (in the desktop app, the system browser)
 
 ### 5.1 Commits (`q`)
 
-The latest commits of one branch — each with its checks' ring, its short SHA, its headline, its
-author and its age — and a dropdown of every branch read. **The branch shown first is the one that
+The latest commits of one branch — each with its checks' ring and how many are fine of how many
+(*4/5*: passed, skipped or neutral, as GitHub's summary counts them), its short SHA, its headline,
+its author and its age — and a dropdown of every branch read. **A ring under the pointer lists its
+checks**, each with its job, its workflow and its state in words, linked to its run: read from the
+engine when the pointer rests (one GraphQL query for that commit), kept while the ring says the
+same, in a card the pointer can move into (`src/ui/checksCard.ts`). **The branch shown first is the one that
 moved most recently**: the default branch on a quiet day, the feature branch on a busy one. Picking
 another keeps it for that card until the app reloads. Under the list, the other branches that moved
 lately, each with how far ahead and behind the default branch it is. A branch's name, here and
@@ -365,7 +369,8 @@ wherever it is drawn (Tree, Triage), goes to the repository at that branch on Gi
 
 ### 5.2 Pull requests (`w`)
 
-Every open pull request — its checks, number, title, author, review state (approved, changes
+Every open pull request — its checks (the ring, *4/5*, and the list under the pointer, as a
+commit's), number, title, author, review state (approved, changes
 requested, waiting for review, draft), conflicts, size and comments — people's first, newest first.
 The bots' (Dependabot's above all) are **folded into one line** per repository saying how many and
 how their checks stand, and open into the list.
@@ -627,7 +632,9 @@ dotted board; a metarepo as a tray across it, or, folded, a card with the others
 the way forward under the pointer); a repository folded into a metarepo has that metarepo's card
 stand for it; none selected, and nothing steps back and nothing keeps a mark. **Each colour means one thing**: `--cx-state-*` what a job is doing (with the ring's
 shape and its word, never colour alone) — running is ght's own gold-brown, #936921, set over
-chromokit's violet and lifted to #b39664 in the dark so that it reads there — `--cx-ok` / `--cx-warn` / `--cx-danger` an outcome
+chromokit's violet and lifted to #b39664 in the dark so that it reads there, and a failure is a
+filled square with rounded corners where a pass is a filled dot, rather than chromokit's struck
+circle — `--cx-ok` / `--cx-warn` / `--cx-danger` an outcome
 (approved, changes requested, conflicts), `--cx-accent` what can be acted on,
 the plot series to tell people apart in a monogram. Light and dark, by the system or by choice.
 

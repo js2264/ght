@@ -8,7 +8,7 @@ const NOW = Date.parse('2026-12-01T16:00:00Z')
 const MINUTE = 60_000
 const iso = (minutesAgo: number): string => new Date(NOW - minutesAgo * MINUTE).toISOString().replace(/\.\d{3}Z$/, 'Z')
 const person = (login: string): Person => ({ login, name: login, avatar: null, url: `https://github.com/${login}`, bot: login.endsWith('[bot]') })
-const commit = (sha: string, who: string, minutesAgo: number, headline = `commit ${sha}`): Commit => ({ sha: sha.padEnd(40, '0'), headline, author: person(who), date: iso(minutesAgo), url: `https://github.com/js2264/ght/commit/${sha}`, checks: 'done' })
+const commit = (sha: string, who: string, minutesAgo: number, headline = `commit ${sha}`): Commit => ({ sha: sha.padEnd(40, '0'), headline, author: person(who), date: iso(minutesAgo), url: `https://github.com/js2264/ght/commit/${sha}`, checks: 'done', counts: null })
 
 function repo(extra: Partial<RepoState> = {}): RepoState {
   const state = emptyState({ key: 'js2264/ght', owner: 'js2264', name: 'ght', url: 'https://github.com/js2264/ght', description: '', private: false, fork: false, parent: null, archived: false, defaultBranch: 'main', pushedAt: iso(5), language: null, stars: 0, admin: true })
@@ -16,7 +16,7 @@ function repo(extra: Partial<RepoState> = {}): RepoState {
 }
 
 function pull(number: number, state: Pull['state'], createdAgo: number, closedAgo: number | null, head = `js/branch-${number}`, author = 'a-collaborator'): Pull {
-  return { repo: 'js2264/ght', number, title: `Pull ${number}`, url: `https://github.com/js2264/ght/pull/${number}`, author: person(author), state, closedAt: closedAgo === null ? null : iso(closedAgo), draft: false, createdAt: iso(createdAgo), updatedAt: iso(closedAgo ?? createdAgo), head, base: 'main', review: 'none', checks: 'done', mergeable: true, additions: 1, deletions: 1, comments: 0, labels: [] }
+  return { repo: 'js2264/ght', number, title: `Pull ${number}`, url: `https://github.com/js2264/ght/pull/${number}`, author: person(author), state, closedAt: closedAgo === null ? null : iso(closedAgo), draft: false, createdAt: iso(createdAgo), updatedAt: iso(closedAgo ?? createdAgo), head, base: 'main', review: 'none', checks: 'done', counts: null, headSha: '', mergeable: true, additions: 1, deletions: 1, comments: 0, labels: [] }
 }
 
 function run(id: number, name: string, sha: string, branch: string, state: Run['state'], minutesAgo: number): Run {

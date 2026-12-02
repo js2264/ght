@@ -8,7 +8,7 @@
  * that says less, never a card that throws.
  */
 
-import type { Branch, Commit, Issue, Label, Notice, NoticeKind, NoticeReason, Person, Pull, Release, Repo, RepoInfo, ReviewState, Run, Unreleased, Workflow } from '../model'
+import type { Branch, CheckCounts, CheckItem, Commit, Issue, Label, Notice, NoticeKind, NoticeReason, Person, Pull, Release, Repo, RepoInfo, ReviewState, Run, Unreleased, Workflow } from '../model'
 import { NOBODY, REPO_KEY, repoKey } from '../model'
 import { detectPackages } from './packages'
 import { rollupState, runState } from './states'
@@ -97,6 +97,23 @@ export function restRepo(value: unknown): Repo | null {
  * The repository's own fields come too, because the REST list has no
  * `parent` for a fork.
  */
+/**
+ * What a rollup says of its checks one by one, counted by state: enough for
+ * *3/4* beside a ring, at the cost of one context each. The checks
+ * themselves are read only when a ring is pointed at ({@link CHECKS_QUERY}).
+ */
+const ROLLUP_COUNTS = 'contexts(first: 1) { totalCount checkRunCountsByState { state count } statusContextCountsByState { state count } }'
+
+/** The fine ones — passed, skipped, neutral, as GitHub's summary counts them — of all of a rollup's checks; `null` without a rollup. */
+export function rollupCounts(rollup: unknown): CheckCounts | null {
+  const contexts = obj(obj(rollup)['contexts'])
+  if (typeof contexts['totalCount'] !== 'number') return null
+  const total = int(contexts['totalCount'])
+  const count = (list: unknown, states: string[]): number => (Array.isArray(list) ? list.map(obj).filter((each) => states.includes(str(each['state']))).reduce((sum, each) => sum + int(each['count']), 0) : 0)
+  const ok = count(contexts['checkRunCountsByState'], ['SUCCESS', 'NEUTRAL', 'SKIPPED']) + count(contexts['statusContextCountsByState'], ['SUCCESS'])
+  return { ok: Math.min(ok, total), total }
+}
+
 export const REFS_QUERY = /* GraphQL */ `
   fragment BranchFields on Ref {
     name
@@ -112,7 +129,7 @@ export const REFS_QUERY = /* GraphQL */ `
             committedDate
             url
             author { name user { login avatarUrl url } }
-            statusCheckRollup { state }
+            statusCheckRollup { state ${ROLLUP_COUNTS} }
           }
         }
       }
@@ -157,6 +174,7 @@ export function graphBranches(data: unknown, defaultBranch: string): { branches:
         date: str(commit['committedDate']),
         url: str(commit['url']),
         checks: rollupState(str(obj(commit['statusCheckRollup'])['state']) || null),
+        counts: rollupCounts(commit['statusCheckRollup']),
       }
     })
     const isDefault = name === defaultBranch
@@ -187,7 +205,8 @@ export const PULLS_QUERY = /* GraphQL */ `
     author { __typename login avatarUrl url }
     comments { totalCount }
     labels(first: 6) { nodes { name color } }
-    commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+    headRefOid
+    commits(last: 1) { nodes { commit { statusCheckRollup { state ${ROLLUP_COUNTS} } } } }
   }
 
   query Pulls($owner: String!, $name: String!) {
@@ -244,6 +263,8 @@ function graphPull(value: unknown, key: string): Pull {
     base: str(pull['baseRefName']),
     review: review(str(pull['reviewDecision']), draft),
     checks: rollupState(str(obj(obj(last['commit'])['statusCheckRollup'])['state']) || null),
+    counts: rollupCounts(obj(last['commit'])['statusCheckRollup']),
+    headSha: /^[0-9a-f]{40,64}$/.test(str(pull['headRefOid'])) ? str(pull['headRefOid']) : '',
     mergeable: pull['mergeable'] === 'CONFLICTING' ? false : pull['mergeable'] === 'MERGEABLE' ? true : null,
     additions: int(pull['additions']),
     deletions: int(pull['deletions']),
@@ -273,6 +294,8 @@ export function searchPull(value: unknown): Pull | null {
     base: '',
     review: 'none',
     checks: 'never',
+    counts: null,
+    headSha: '',
     mergeable: null,
     additions: 0,
     deletions: 0,
@@ -595,4 +618,47 @@ export function graphUnreleased(data: unknown, repoUrl: string, tag: string, hea
   if (typeof ahead !== 'number' || !Number.isFinite(ahead)) return null
   const path = (ref: string): string => encodeURIComponent(ref).replace(/%2F/gi, '/')
   return { tag, commits: ahead, url: `${repoUrl}/compare/${path(tag)}...${path(head)}` }
+}
+
+// ---- a commit's checks, one by one (SPECS §5.1) --------------------------------------
+
+/** A commit's checks, read when its ring is pointed at: a workflow's jobs and other services' statuses. */
+export const CHECKS_QUERY = /* GraphQL */ `
+  query CommitChecks($owner: String!, $name: String!, $oid: GitObjectID!) {
+    repository(owner: $owner, name: $name) {
+      object(oid: $oid) {
+        ... on Commit {
+          statusCheckRollup {
+            contexts(first: 60) {
+              nodes {
+                __typename
+                ... on CheckRun { name status conclusion detailsUrl checkSuite { workflowRun { workflow { name } } } }
+                ... on StatusContext { context state targetUrl }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+`
+
+const safeUrl = (value: unknown): string | null => (typeof value === 'string' && value.startsWith('https://') ? value : null)
+
+export function graphChecks(data: unknown): CheckItem[] {
+  const nodes = list(obj(obj(obj(obj(obj(data)['repository'])['object'])['statusCheckRollup'])['contexts'])['nodes']).map(obj)
+  return nodes
+    .map((node): CheckItem | null => {
+      if (node['__typename'] === 'CheckRun') {
+        return {
+          name: str(node['name']) || 'check',
+          workflow: str(obj(obj(obj(node['checkSuite'])['workflowRun'])['workflow'])['name']) || null,
+          state: runState(str(node['status']).toLowerCase(), str(node['conclusion']).toLowerCase() || null),
+          url: safeUrl(node['detailsUrl']),
+        }
+      }
+      if (node['__typename'] === 'StatusContext') return { name: str(node['context']) || 'status', workflow: null, state: rollupState(str(node['state']) || null), url: safeUrl(node['targetUrl']) }
+      return null
+    })
+    .filter((item): item is CheckItem => item !== null)
 }

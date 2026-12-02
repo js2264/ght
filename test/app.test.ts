@@ -302,6 +302,25 @@ describe('the window', () => {
     document.querySelectorAll('.toasts').forEach((node) => node.remove())
   })
 
+  it('says how many of a commit’s checks are fine, and lists them when its ring is pointed at', async () => {
+    const { engine } = mount()
+    const state = engine.snapshot().repos.find((each) => each.repo.key === 'koszullab/metaTOR')!
+    const head = state.branches.find((branch) => branch.name === state.repo.defaultBranch)!.commits[0]!
+    const mark = card('koszullab/metaTOR')?.querySelector<HTMLElement>(`.checks-mark[data-checks-sha="${head.sha}"]`)
+    expect(mark?.querySelector('.check-count')?.textContent).toBe(`${head.counts?.ok}/${head.counts?.total}`)
+    mark?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    await new Promise((resolve) => setTimeout(resolve, 320))
+    await frame()
+    const shown = document.querySelector<HTMLElement>('.checks-card:not([hidden])')
+    expect(shown?.querySelector('.checks-card-head')?.textContent).toMatch(new RegExp(`^${head.counts?.ok} of ${head.counts?.total} checks fine`))
+    expect(shown?.querySelectorAll('.checks-card-row').length).toBe(head.counts?.total)
+    // A failure is drawn as its own shape, and said in its word.
+    expect([...(shown?.querySelectorAll('.checks-card-word') ?? [])].map((node) => node.textContent)).toContain(head.checks === 'failed' ? 'failed' : 'passed')
+    press('Escape')
+    expect(document.querySelector('.checks-card:not([hidden])')).toBeNull()
+    document.querySelectorAll('.checks-card').forEach((node) => node.remove())
+  })
+
   it('names every branch with a link to the repository at that branch', () => {
     mount()
     const chips = [...document.querySelectorAll<HTMLAnchorElement>('.branch-chip')]

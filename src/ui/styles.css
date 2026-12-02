@@ -37,6 +37,20 @@
   --cx-state-running: #b39664;
 }
 
+/*
+ * A failure is a filled square with rounded corners, in the failure's colour,
+ * rather than chromokit's struck circle: beside a pass's filled dot, the
+ * shape says which as much as the colour does.
+ */
+.cx-ring[data-state='failed'] {
+  border-radius: 3px;
+  background: var(--cx-state);
+}
+
+.cx-ring[data-state='failed']::after {
+  content: none;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -3329,6 +3343,103 @@ a.feed-who:hover {
 .btn-primary:hover:not(:disabled) {
   background: color-mix(in srgb, var(--cx-accent) 85%, var(--cx-text));
   color: var(--cx-on-accent);
+}
+
+/* ---- a commit's checks: how many are fine, and each under the pointer (SPECS §5.1) ---- */
+
+.checks-mark {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.checks-mark[data-checks-sha] {
+  cursor: help;
+}
+
+.check-count {
+  color: var(--cx-text-dim);
+  font-family: var(--cx-mono);
+  font-size: var(--cx-step--2);
+  font-variant-numeric: tabular-nums;
+}
+
+.check-count.is-failed {
+  color: var(--cx-state-failed);
+  font-weight: 600;
+}
+
+.checks-card {
+  position: fixed;
+  z-index: 80;
+  width: min(21rem, calc(100vw - 1rem));
+  max-height: min(60vh, 22rem);
+  overflow-y: auto;
+  padding: 0.55rem 0.6rem;
+  border: 1px solid var(--cx-border-strong);
+  border-radius: var(--cx-radius);
+  background: var(--cx-bg-raised);
+  box-shadow: var(--cx-shadow-up);
+  color: var(--cx-text);
+  font-size: var(--cx-step--1);
+}
+
+.checks-card[hidden] {
+  display: none;
+}
+
+.checks-card-head,
+.checks-card-note {
+  margin: 0 0 0.35rem;
+  color: var(--cx-text-dim);
+  font-size: var(--cx-step--2);
+}
+
+.checks-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.checks-card-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.1rem 0.45rem;
+}
+
+.checks-card-name {
+  overflow: hidden;
+  color: var(--cx-text);
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+a.checks-card-name:hover {
+  color: var(--cx-accent);
+  text-decoration: underline;
+}
+
+.checks-card-flow {
+  grid-column: 2;
+  grid-row: 2;
+  overflow: hidden;
+  color: var(--cx-text-faint);
+  font-size: var(--cx-step--2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.checks-card-word {
+  grid-column: 3;
+  grid-row: 1;
+  color: var(--cx-text-dim);
+  font-size: var(--cx-step--2);
 }
 
 /* An action that undoes something, or goes ahead despite a caution: the danger's colour, outlined. */
