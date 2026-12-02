@@ -20,6 +20,12 @@ link from every name on screen to where it is on GitHub.
   request — from a clone of its commits alone that ght keeps in its cache, `gh-pages`, release and
   bots' branches hidden until a click shows them; Repository says what GitHub, PyPI, Bioconductor
   and bioconda say of it and of its packages.
+- **The history across the window, and git in it.** `g` opens Tree over everything: a row per
+  commit with what points at it, its checks, who and when, a short SHA a click copies, every name a
+  link, a right-click menu. In a folder you choose, ght keeps working clones where it switches,
+  makes and deletes branches, merges, cherry-picks and reverts (conflicts shown, resolved, aborted or
+  continued), tags, resets, stashes, stages and commits, fetches and pulls — and pushes once you
+  confirm, never with force.
 - **What is asked of you, and what just happened.** The status bar holds your GitHub inbox (`n`)
   and a feed of what happened on the board (`f`); where you administer a repository, its webhooks
   can be forwarded to ght for updates the moment they happen.

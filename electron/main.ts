@@ -14,7 +14,7 @@
 
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { BrowserWindow, Menu, app, ipcMain, protocol, shell, type MenuItemConstructorOptions } from 'electron'
+import { BrowserWindow, Menu, app, dialog, ipcMain, protocol, shell, type MenuItemConstructorOptions } from 'electron'
 import type { Action, Change, ConfigPatch } from '../src/model'
 import { Supervisor } from '../node/start'
 import { CHANNELS } from './contract'
@@ -113,6 +113,13 @@ if (!app.requestSingleInstanceLock()) {
   ipcMain.on(CHANNELS.focus, (_event, key: unknown) => engine.focus(typeof key === 'string' ? key : null))
   ipcMain.on(CHANNELS.configure, (_event, patch: unknown) => engine.configure(typeof patch === 'object' && patch !== null ? (patch as ConfigPatch) : {}))
   ipcMain.handle(CHANNELS.act, (_event, action: unknown) => engine.act(action as Action))
+  // The system's folder dialog over the window that asked: a path, or null.
+  ipcMain.handle(CHANNELS.chooseFolder, async (event) => {
+    const window = BrowserWindow.fromWebContents(event.sender)
+    const options = { title: 'A folder for working clones', buttonLabel: 'Choose', properties: ['openDirectory', 'createDirectory'] as Array<'openDirectory' | 'createDirectory'> }
+    const answer = window === null ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(window, options)
+    return answer.canceled ? null : (answer.filePaths[0] ?? null)
+  })
 
   void app.whenReady().then(async () => {
     protocol.handle(APP_SCHEME, handleAppRequest)

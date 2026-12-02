@@ -94,6 +94,7 @@ export function browserEngine(token: string): GitHubEngine {
     history: new GraphQLHistory(new GitHub({ token, browser: true, fetch: fetcher })),
     registries: new Registries({ fetch: fetcher, browser: true }),
     hooksAbsent: 'A browser tab cannot run gh, which forwards webhooks: the desktop app and ght serve can.',
+    workingAbsent: 'A browser tab cannot run git: working clones are the desktop app’s and ght serve’s.',
     persist: (config, layout) => {
       writePref(CONFIG, JSON.stringify({ owners: config.owners, include: config.include, exclude: config.exclude }))
       writePref(LAYOUT, JSON.stringify(layout))

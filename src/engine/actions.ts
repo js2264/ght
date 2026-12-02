@@ -10,6 +10,7 @@
 
 import type { Action, MergeMethod } from '../model'
 import { REPO_KEY } from '../model'
+import { checkGitOp } from './working'
 
 const METHODS: MergeMethod[] = ['merge', 'squash', 'rebase']
 /** A branch or a tag, as git allows one: no `..`, no space, no control character, no leading dash. */
@@ -39,9 +40,15 @@ export function checkAction(value: unknown, tracked: (key: string) => boolean): 
       const run = whole(body['run'])
       return run === null ? 'No run was named.' : { kind, repo, run }
     }
-    case 'checks': {
+    case 'checks':
+    case 'commit': {
       const sha = body['sha']
       return typeof sha === 'string' && /^[0-9a-f]{40,64}$/.test(sha) ? { kind, repo, sha } : 'No commit was named.'
+    }
+    case 'git': {
+      // A working clone's operation (SPECS §3.9), checked as its own (src/engine/working.ts).
+      const git = checkGitOp(body['git'])
+      return typeof git === 'string' ? git : { kind, repo, git }
     }
     case 'workflow-inputs': {
       const workflow = whole(body['workflow'])

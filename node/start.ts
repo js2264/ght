@@ -14,6 +14,7 @@ import { GitHubEngine, type Config } from '../src/engine/sync'
 import { join } from 'node:path'
 import { configText, configWriter, loadConfig, ownersOverride } from './config'
 import { GitHistory, cacheDir } from './history'
+import { WorkingClones } from './working'
 import { GhForwarder } from './hooks'
 import { readToken } from './token'
 import { writeFile } from 'node:fs/promises'
@@ -53,7 +54,9 @@ export class Supervisor implements EngineClient {
       const history = new GitHistory({ dir: join(cacheDir(), 'history'), token: token.token, log: this.log })
       // Webhooks, where the configuration asks for them (SPECS §3.7): through gh, with ght's token.
       const hooks = new GhForwarder({ token: token.token, log: this.log })
-      const engine = new GitHubEngine({ token: token.token, config: effective, layout, configPath: path, log: this.log, persist, history, hooks })
+      // Working clones, in the folder the configuration names (SPECS §3.9).
+      const working = new WorkingClones({ token: token.token, log: this.log })
+      const engine = new GitHubEngine({ token: token.token, config: effective, layout, configPath: path, log: this.log, persist, history, hooks, working })
       this.inner = engine
       engine.subscribe((change) => {
         // A configuration written fresh names nobody: once GitHub has said who

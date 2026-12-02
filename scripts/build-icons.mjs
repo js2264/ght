@@ -122,6 +122,23 @@ const LUCIDE = [
   'check-check',
   'log-in',
   'log-out',
+  // step 6: the full-window Tree and working clones
+  'maximize-2',
+  'cloud',
+  'upload',
+  'archive-arrow-up',
+  'undo-2',
+  'minus',
+  'ban',
+  'folder',
+  'cherry',
+  'file-plus',
+  'file-minus',
+  'file-diff',
+  'file-question-mark',
+  'git-branch-plus',
+  'clock-arrow-left',
+  'list-filter',
 ]
 
 /** Brand marks, from Simple Icons, drawn filled: GitHub's, and the registries' for the package filters (bioconda's own is not there: conda's stands for it). */

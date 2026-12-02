@@ -67,6 +67,8 @@ function rest(path) {
   if (path.includes('/releases?')) return alpha ? [{ tag_name: 'v1.2.0', name: 'v1.2.0', published_at: ago(3000), created_at: ago(3000), html_url: `https://github.com/${OWNER}/alpha/releases/tag/v1.2.0`, prerelease: false, draft: false }] : []
   if (path.includes('/actions/runs?')) return { total_count: 1, workflow_runs: [{ id: 11, workflow_id: 21, name: 'CI', run_number: 40, status: 'completed', conclusion: 'success', head_branch: 'main', head_sha: sha(3), event: 'push', html_url: `https://github.com/${OWNER}/${name}/actions/runs/11`, created_at: ago(20), updated_at: ago(15), run_started_at: ago(20) }] }
   if (path.includes('/jobs?')) return { total_count: 0, jobs: [] }
+  const one = /^\/repos\/[^/]+\/[^/]+\/commits\/([0-9a-f]{40})$/.exec(path)
+  if (one !== null) return { sha: one[1], html_url: `https://github.com/${OWNER}/${name}/commit/${one[1]}`, author: { login: OWNER, html_url: `https://github.com/${OWNER}`, type: 'User' }, commit: { message: 'A commit\n\nIts body.', author: { name: 'Octo', date: ago(25) }, committer: { name: 'Octo', date: ago(25) } }, parents: [], stats: { additions: 3, deletions: 1 }, files: [{ filename: 'src/plot.py', status: 'modified', additions: 3, deletions: 1 }] }
   if (path.includes('/actions/workflows?')) return { total_count: 1, workflows: [{ id: 21, name: 'CI', path: '.github/workflows/ci.yml', state: 'active', html_url: `https://github.com/${OWNER}/${name}/actions/workflows/ci.yml` }] }
   return null
 }
@@ -190,13 +192,21 @@ try {
   await page.waitForFunction(tree, null, { timeout: 20_000 }).catch(() => fail('Tree did not read the history'))
   await shot('4-selected')
 
+  // The full window: the history across it, and no working clone in a tab (SPECS §3.9).
+  await page.keyboard.press('g')
+  if (!(await page.waitForSelector('.tree-window:not([hidden]) .tree-row', { timeout: 10_000 }).then(() => true, () => false))) fail('the full-window Tree did not open')
+  const note = await page.locator('.tree-bar-note').innerText().catch(() => '')
+  if (!/No working clones here/.test(note)) fail(`the full-window Tree in a tab says: ${note || 'nothing about working clones'}`)
+  await shot('5-full-window')
+  await page.keyboard.press('Escape')
+
   // The views on their keys, with the issue and the release.
   await page.keyboard.press('Escape')
   await page.keyboard.press('r')
   await page.getByText('Plots lose their legend on export').first().waitFor({ timeout: 15_000 }).catch(() => fail('the Issues view lacks the open issue'))
   await page.keyboard.press('t')
   await page.getByText('v1.2.0').first().waitFor({ timeout: 15_000 }).catch(() => fail('the Releases view lacks v1.2.0'))
-  await shot('5-releases')
+  await shot('6-releases')
 
   // Signing out: the sign-in again, nothing kept.
   await page.click('button[title="About ght"], button[aria-label="About ght"]')

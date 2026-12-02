@@ -8,26 +8,20 @@
  * costs what changed. Its branches, its tags and the heads of its open pull
  * requests are kept; `git log` over all of them is the graph.
  *
- * git runs with nothing of the user's configuration and nothing interactive:
- * no global or system file (a `url.insteadOf` there could turn the URL into
- * SSH and ask for a passphrase; the system file on a Mac names the keychain),
- * no prompt, no credential helper, no lazy fetch. The token goes to
- * github.com only, as an HTTP header set in git's environment — never on a
- * command line, never written into the clone.
+ * git runs as node/git.ts runs it: nothing of the user's configuration,
+ * nothing interactive, no lazy fetch, the token to github.com only, as an
+ * HTTP header in git's environment.
  */
 
-import { spawn } from 'node:child_process'
 import { access, mkdir, rename, rm } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { GraphCommit, RefHead } from '../src/model'
 import { LOG_FORMAT, REF_FORMAT, parseLog, parseRefHeads, refName, refsBySha, type HistoryRead, type HistoryStore } from '../src/engine/history'
-import { executable, findTool } from './token'
+import { Git, Queue, lastLine, type Ran, type RunOptions } from './git'
 
 const SECOND = 1000
 const MINUTE = 60 * SECOND
-/** git 2.33: configuration from the environment (`GIT_CONFIG_COUNT`, 2.31) and `rev-list --no-commit-header`. */
-const NEEDS = [2, 33]
 /** At most this many git processes at once, whatever the number of repositories. */
 const AT_ONCE = 2
 
@@ -38,29 +32,6 @@ export function cacheDir(): string {
   if (process.platform === 'darwin') return join(homedir(), 'Library', 'Caches', 'ght')
   const xdg = process.env['XDG_CACHE_HOME']
   return join(xdg !== undefined && xdg !== '' ? xdg : join(homedir(), '.cache'), 'ght')
-}
-
-/**
- * Where git is, or `null`. On a Mac, `/usr/bin/git` is a stand-in that asks
- * to install the developer tools when they are not there, so it is used only
- * when they are, and then by its real path.
- */
-export async function findGit(): Promise<string | null> {
-  if (process.platform === 'darwin') {
-    const found = await findTool('git', (path) => path === '/usr/bin/git')
-    if (found !== null) return found
-    for (const path of ['/Library/Developer/CommandLineTools/usr/bin/git', '/Applications/Xcode.app/Contents/Developer/usr/bin/git']) {
-      if (await executable(path)) return path
-    }
-    return null
-  }
-  return findTool('git')
-}
-
-interface Ran {
-  code: number
-  stdout: string
-  stderr: string
 }
 
 export interface GitHistoryOptions {
@@ -76,16 +47,16 @@ export interface GitHistoryOptions {
 }
 
 export class GitHistory implements HistoryStore {
-  private git: Promise<{ path: string } | { reason: string }> | null = null
-  private running = 0
-  private readonly waiting: Array<() => void> = []
-  /** One operation per repository at a time: a second asks after the first. */
-  private readonly chains = new Map<string, Promise<unknown>>()
+  private readonly git: Git
+  /** One operation per repository at a time, and two gits at most. */
+  private readonly queue = new Queue(AT_ONCE)
 
-  constructor(private readonly options: GitHistoryOptions) {}
+  constructor(private readonly options: GitHistoryOptions) {
+    this.git = new Git({ token: options.token, ...(options.git === undefined ? {} : { git: options.git }), local: options.remote !== undefined, purpose: 'the history' })
+  }
 
   async available(): Promise<string | null> {
-    const git = await this.findGit()
+    const git = await this.git.locate()
     return 'reason' in git ? git.reason : null
   }
 
@@ -99,10 +70,7 @@ export class GitHistory implements HistoryStore {
   }
 
   read(key: string, options: HistoryRead): Promise<{ commits: GraphCommit[]; truncated: boolean; refs: RefHead[] }> {
-    const before = this.chains.get(key) ?? Promise.resolve()
-    const next = before.catch(() => undefined).then(() => this.limited(() => this.readNow(key, options)))
-    this.chains.set(key, next)
-    return next
+    return this.queue.for(key, () => this.readNow(key, options))
   }
 
   // ---- the work -----------------------------------------------------------
@@ -120,7 +88,7 @@ export class GitHistory implements HistoryStore {
   }
 
   private async readNow(key: string, options: HistoryRead): Promise<{ commits: GraphCommit[]; truncated: boolean; refs: RefHead[] }> {
-    const git = await this.findGit()
+    const git = await this.git.locate()
     if ('reason' in git) throw new Error(git.reason)
     const dir = this.where(key)
     const cloned = await this.has(key)
@@ -183,96 +151,7 @@ export class GitHistory implements HistoryStore {
     if (stale.length > 0) await this.run(git, ['--git-dir', dir, 'update-ref', '--stdin'], { timeout: 30 * SECOND, stdin: stale.map((ref) => `delete ${ref}\n`).join('') })
   }
 
-  // ---- running git ----------------------------------------------------------
-
-  private findGit(): Promise<{ path: string } | { reason: string }> {
-    this.git ??= (async () => {
-      const path = this.options.git ?? (await findGit())
-      if (path === null) return { reason: 'git is not installed, or not where ght can find it: the history needs it (xcode-select --install, or brew install git).' }
-      const answer = await this.run(path, ['--version'], { timeout: 10 * SECOND }).catch(() => null)
-      const version = /git version (\d+)\.(\d+)/.exec(answer?.stdout ?? '')
-      if (version === null) return { reason: `${path} did not say which git it is.` }
-      const [major, minor] = [Number(version[1]), Number(version[2])]
-      if (major < (NEEDS[0] ?? 2) || (major === NEEDS[0] && minor < (NEEDS[1] ?? 0))) return { reason: `git ${major}.${minor} is too old for the history: it needs ${NEEDS.join('.')} or newer.` }
-      return { path }
-    })()
-    return this.git
+  private run(_git: string, args: string[], options: RunOptions): Promise<Ran> {
+    return this.git.run(args, options)
   }
-
-  /** The environment every git runs in (see the file's header). */
-  private env(): NodeJS.ProcessEnv {
-    const env: NodeJS.ProcessEnv = {
-      PATH: process.env['PATH'] ?? '/usr/bin:/bin',
-      HOME: process.env['HOME'] ?? homedir(),
-      LANG: 'C',
-      LC_ALL: 'C',
-      GIT_CONFIG_NOSYSTEM: '1',
-      GIT_CONFIG_GLOBAL: '/dev/null',
-      GIT_TERMINAL_PROMPT: '0',
-      GIT_NO_LAZY_FETCH: '1',
-    }
-    for (const name of ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'NO_PROXY', 'no_proxy', 'GIT_SSL_CAINFO', 'SSL_CERT_FILE']) {
-      const value = process.env[name]
-      if (value !== undefined) env[name] = value
-    }
-    const settings: Array<[string, string]> = [['credential.helper', '']]
-    if (this.options.token !== null && this.options.remote === undefined) {
-      const basic = Buffer.from(`x-access-token:${this.options.token}`).toString('base64')
-      settings.push(['http.https://github.com/.extraheader', `AUTHORIZATION: basic ${basic}`])
-    }
-    env['GIT_CONFIG_COUNT'] = String(settings.length)
-    for (const [index, [key, value]] of settings.entries()) {
-      env[`GIT_CONFIG_KEY_${index}`] = key
-      env[`GIT_CONFIG_VALUE_${index}`] = value
-    }
-    return env
-  }
-
-  private run(git: string, args: string[], options: { timeout: number; stdin?: string; stderr?(chunk: string): void }): Promise<Ran> {
-    return new Promise((resolve, reject) => {
-      const child = spawn(git, args, { env: this.env(), stdio: [options.stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] })
-      let stdout = ''
-      let stderr = ''
-      const timer = setTimeout(() => child.kill('SIGTERM'), options.timeout)
-      child.stdout?.setEncoding('utf8')
-      child.stderr?.setEncoding('utf8')
-      child.stdout?.on('data', (chunk: string) => {
-        stdout += chunk
-      })
-      child.stderr?.on('data', (chunk: string) => {
-        stderr += chunk
-        options.stderr?.(chunk)
-      })
-      child.on('error', (error) => {
-        clearTimeout(timer)
-        reject(error)
-      })
-      child.on('close', (code) => {
-        clearTimeout(timer)
-        resolve({ code: code ?? -1, stdout, stderr })
-      })
-      if (child.stdin !== null) {
-        // A git that exits before reading closes the pipe: that is its answer, not a fault.
-        child.stdin.on('error', () => {})
-        child.stdin.end(options.stdin)
-      }
-    })
-  }
-
-  private async limited<T>(work: () => Promise<T>): Promise<T> {
-    if (this.running >= AT_ONCE) await new Promise<void>((resolve) => this.waiting.push(resolve))
-    this.running += 1
-    try {
-      return await work()
-    } finally {
-      this.running -= 1
-      this.waiting.shift()?.()
-    }
-  }
-}
-
-/** The last line git wrote, which is the one that says what went wrong; the token is never in it. */
-function lastLine(text: string): string {
-  const lines = text.split(/[\r\n]+/).map((line) => line.trim()).filter((line) => line !== '')
-  return (lines[lines.length - 1] ?? 'no reason given').replace(/^(fatal|error): /, '')
 }

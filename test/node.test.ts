@@ -21,6 +21,22 @@ describe('the configuration file', () => {
     expect(parseConfig(configText(config))).toEqual(config)
   })
 
+  it('keeps the folder for working clones when it is a full path or one under ~, and only once asked for', () => {
+    expect(parseConfig('clones: ~/Code/ght\n').clones).toBe('~/Code/ght')
+    expect(parseConfig('clones: /Users/js/ght\n').clones).toBe('/Users/js/ght')
+    expect(parseConfig('clones: relative/ght\n').clones).toBeUndefined()
+    expect(parseConfig('clones: [1, 2]\n').clones).toBeUndefined()
+    const config = { owners: ['js2264'], include: [], exclude: [], webhooks: 0, clones: '~/Code/ght' }
+    expect(parseConfig(configText(config))).toEqual(config)
+    // Written in place, with a comment kept; and taken out again when emptied.
+    const before = '# mine\nowners: [js2264]\n'
+    const set = updateConfigText(before, config, DEFAULT_LAYOUT)
+    expect(set).toContain('# mine')
+    expect(set).toContain('clones: ~/Code/ght')
+    expect(updateConfigText(set, { ...config, clones: undefined }, DEFAULT_LAYOUT)).not.toContain('clones')
+    expect(updateConfigText(before, { owners: ['js2264'], include: [], exclude: [], webhooks: 0 }, DEFAULT_LAYOUT)).not.toContain('clones')
+  })
+
   it('forwards the webhooks of as many repositories as it says, within what ght allows', () => {
     expect(parseConfig('webhooks: 8\n').webhooks).toBe(8)
     expect(parseConfig('webhooks: 400\n').webhooks).toBe(20)

@@ -13,7 +13,8 @@
  * no token kept: the sign-in.
  *
  * Every step is taken in both themes. Console errors and failed requests are
- * printed at the end, and make the run exit 1.
+ * printed at the end, and make the run exit 1. `GALLERY_ONLY` names the
+ * steps to take again, a comma between each, numbered as in the whole run.
  */
 
 import { mkdirSync } from 'node:fs'
@@ -245,6 +246,81 @@ const STEPS = [
       await page.waitForSelector('.modal-confirm input[aria-label="version"]')
     },
   },
+  // The full-window Tree (SPECS §6.6), on the demo's working clone of chromosomix.
+  {
+    name: 'tree-full',
+    hash: 'commits/js2264/chromosomix',
+    async act(page) {
+      await page.keyboard.press('3')
+      await page.locator('.panel-column-action').click()
+      await page.waitForSelector('.tree-window:not([hidden]) .tree-row')
+    },
+  },
+  {
+    name: 'tree-full-menu',
+    hash: 'commits/js2264/chromosomix',
+    async act(page) {
+      await page.keyboard.press('g')
+      await page.waitForSelector('.tree-window:not([hidden]) .tree-row')
+      const row = page.locator('.tree-row', { hasText: 'Analysis: insulation boundaries' }).first()
+      const box = await row.boundingBox()
+      await page.mouse.click(box.x + 360, box.y + 14, { button: 'right' })
+      await page.waitForSelector('.ctx-menu')
+    },
+  },
+  {
+    name: 'tree-full-conflict',
+    hash: 'commits/js2264/chromosomix',
+    async act(page) {
+      await page.keyboard.press('g')
+      await page.waitForSelector('.tree-window:not([hidden]) .tree-row')
+      const row = page.locator('.tree-row', { hasText: 'Refine on zoom: read the finer rung' }).first()
+      const box = await row.boundingBox()
+      await page.mouse.click(box.x + 600, box.y + 14, { button: 'right' })
+      await page.locator('.ctx-item', { hasText: 'Cherry-pick onto' }).click()
+      await page.locator('.modal-panel .btn-primary').click()
+      await page.waitForSelector('.clone-operation')
+      // The notice it leaves, closed: the picture is of the window.
+      for (const close of await page.locator('.toast-close').all()) await close.click()
+      await page.mouse.move(700, 860)
+    },
+  },
+  {
+    name: 'tree-full-push',
+    hash: 'commits/js2264/chromosomix',
+    async act(page) {
+      await page.keyboard.press('g')
+      await page.waitForSelector('.tree-window:not([hidden]) .tree-row')
+      await page.locator('.tree-bar [data-git="push"]').click()
+      await page.waitForSelector('.modal-panel')
+    },
+  },
+  {
+    name: 'tree-full-no-clone',
+    hash: 'commits/js2264/chromokit',
+    async act(page) {
+      await page.keyboard.press('g')
+      await page.waitForSelector('.tree-window:not([hidden]) .tree-row')
+    },
+  },
+  {
+    name: 'tree-full-narrow',
+    hash: 'commits/js2264/chromosomix',
+    viewport: { width: 900, height: 760 },
+    async act(page) {
+      await page.keyboard.press('g')
+      await page.waitForSelector('.tree-window:not([hidden]) .tree-row')
+    },
+  },
+  {
+    name: 'settings-clones',
+    hash: 'commits',
+    async act(page) {
+      await page.keyboard.press(',')
+      await page.waitForSelector('.settings-folder')
+      await page.locator('.settings-folder').scrollIntoViewIfNeeded()
+    },
+  },
   // The site with no token kept: the sign-in and nothing else (SPECS §2.3).
   { name: 'sign-in', signedOut: true },
   {
@@ -270,10 +346,13 @@ const STEPS = [
 
 const problems = []
 const browser = await chromium.launch()
+/** `GALLERY_ONLY=tree-full,settings-clones` takes those steps alone, under the numbers they have in the whole gallery. */
+const only = (process.env.GALLERY_ONLY ?? '').split(',').filter((name) => name !== '')
 let index = 0
 for (const step of STEPS) {
   for (const theme of ['light', 'dark']) {
     index += 1
+    if (only.length > 0 && !only.includes(step.name)) continue
     const context = await browser.newContext({
       viewport: step.viewport ?? { width: 1440, height: 900 },
       deviceScaleFactor: 2,

@@ -43,6 +43,8 @@ export interface DesktopBridge {
     configure(patch: ConfigPatch): void
     act(action: Action): Promise<ActionResult>
   }
+  /** The system's folder dialog (SPECS §3.9): a path, or `null` when none was chosen. */
+  chooseFolder?(): Promise<string | null>
 }
 
 /** An answer from the other side, read as untrusted: what an action says happened. */
@@ -190,6 +192,12 @@ function startDemo(params: URLSearchParams): EngineClient {
   const demo = new DemoEngine({ still: params.has('still') })
   demo.start()
   return demo
+}
+
+/** The desktop app's folder dialog, or `null` where the page has none: a path is typed there. */
+export function folderPicker(): (() => Promise<string | null>) | null {
+  const bridge = TARGET === 'desktop' ? window.ghtDesktop : undefined
+  return bridge?.chooseFolder === undefined ? null : () => bridge.chooseFolder?.() ?? Promise.resolve(null)
 }
 
 /** The page's engine, or `null` on the site with no token kept: the sign-in, then. */

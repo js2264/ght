@@ -34,6 +34,8 @@ import { StatusBar } from '../ui/StatusBar'
 import { confirmApprove, confirmCancel, confirmMarkAllRead, confirmMerge, confirmRerun, openDispatch, type Actor } from '../ui/confirm'
 import { toast } from '../ui/toast'
 import { signOut } from '../ui/SignIn'
+import { TreeWindow } from '../ui/tree/TreeWindow'
+import { folderPicker } from './connect'
 import { mark } from '../ui/mark'
 import { ChecksCard } from '../ui/checksCard'
 import { ThemeToggle } from '../ui/ThemeToggle'
@@ -89,6 +91,8 @@ export class App {
   private healthSort: HealthSort = readHealthSort()
   /** What the Tree column was last drawn from, so a change elsewhere does not draw it again. */
   private treeDrawn: { state: RepoState | null; graph: Snapshot['graph']; layout: Snapshot['layout'] } | null = null
+  /** The full-window Tree (SPECS §6.6), over the columns and the board while it is open. */
+  private readonly tree: TreeWindow
 
   constructor(private readonly engine: EngineClient) {
     this.snapshot = engine.snapshot()
@@ -122,6 +126,16 @@ export class App {
         if (pick !== null) this.board.select(pick.dataset['pick'] ?? null, true)
       })
     }
+
+    this.tree = new TreeWindow({
+      act: (action) => this.engine.act(action),
+      say: (result) => toast(result),
+      select: (key) => this.board.select(key, true),
+      openSettings: () => this.openSettings(),
+      refresh: (key) => this.engine.refresh(key),
+      close: () => this.closeTree(),
+    })
+    this.columns.right3.addHeadAction(iconButton('maximize-2', withKey('Open Tree in the full window', KEYS.tree), () => this.openTree(), { class: 'btn btn-icon panel-column-action', size: 13 }))
 
     this.board = new Board({
       onSelect: (key) => this.onSelect(key),
@@ -192,7 +206,7 @@ export class App {
       ),
     )
 
-    const body = el('div', { class: 'app-body' }, this.columns.left1.el, this.columns.left2.el, this.board.el, this.columns.right3.el, this.columns.right4.el, this.drawer.el)
+    const body = el('div', { class: 'app-body' }, this.columns.left1.el, this.columns.left2.el, this.board.el, this.columns.right3.el, this.columns.right4.el, this.drawer.el, this.tree.el)
 
     this.el = el('div', { class: 'app' }, head, body, this.status.el)
 
@@ -254,7 +268,25 @@ export class App {
     this.drawer.update(snapshot, this.selected)
     this.status.update(snapshot)
     this.paintColumns()
+    if (this.tree.isOpen) this.tree.update(snapshot, this.treeKey())
     document.title = this.title()
+  }
+
+  /** The repository the full-window Tree shows: the one selected, never a metarepo. */
+  private treeKey(): string | null {
+    return this.selected !== null && !isMetaKey(this.selected) ? this.selected : null
+  }
+
+  private openTree(): void {
+    this.tree.open(this.snapshot, this.treeKey())
+    this.el.classList.add('has-tree')
+  }
+
+  private closeTree(): void {
+    this.tree.close()
+    this.el.classList.remove('has-tree')
+    // The keyboard goes back to the board, on the card the window showed.
+    this.board.el.querySelector<HTMLElement>('.repo-card.is-selected')?.focus({ preventScroll: true })
   }
 
   private title(): string {
@@ -359,6 +391,7 @@ export class App {
     this.engine.focus(key !== null && !isMetaKey(key) ? key : null)
     this.drawer.update(this.snapshot, key)
     this.paintColumns()
+    if (this.tree.isOpen) this.tree.update(this.snapshot, this.treeKey())
     this.writeHash()
   }
 
@@ -448,6 +481,7 @@ export class App {
       column(this.columns.left2, 'left-2'),
       column(this.columns.right3, 'right-3'),
       column(this.columns.right4, 'right-4'),
+      { id: 'tree', title: 'Tree, in the full window', hint: 'the history, and the working clone', group: 'Panels', keys: KEYS.tree, icon: 'maximize-2', state: this.tree.isOpen ? 'open' : 'closed', run: () => (this.tree.isOpen ? this.closeTree() : this.openTree()) },
       { id: 'inbox', title: 'Inbox', hint: 'your unread notifications', group: 'Panels', keys: KEYS.inbox, icon: 'inbox', state: this.status.sheet === 'inbox' ? 'open' : 'closed', run: () => this.status.toggle('inbox') },
       { id: 'feed', title: 'Activity', hint: 'what happened on the board lately', group: 'Panels', keys: KEYS.feed, icon: 'activity', state: this.status.sheet === 'feed' ? 'open' : 'closed', run: () => this.status.toggle('feed') },
       { id: 'find', title: 'Filter the cards', group: 'Board', keys: KEYS.find, icon: 'search', run: () => this.board.focusFind() },
@@ -478,7 +512,7 @@ export class App {
   }
 
   private openSettings(): void {
-    openSettings(this.snapshot, (patch) => this.configure(patch))
+    openSettings(this.snapshot, (patch) => this.configure(patch), folderPicker())
   }
 
   private openPalette(): void {
@@ -515,6 +549,24 @@ export class App {
     const typing = isTypingTarget(event.target)
     const chord = event.metaKey || event.ctrlKey
     if (typing && !chord) return
+    // The full-window Tree has the keys it moves along its commits with, and Escape closes it first.
+    if (this.tree.isOpen && !chord) {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        this.closeTree()
+        return
+      }
+      if (matchesKeys(event, KEYS.next) || matchesKeys(event, KEYS.previous)) {
+        event.preventDefault()
+        this.tree.move(matchesKeys(event, KEYS.next) ? 1 : -1)
+        return
+      }
+      if (matchesKeys(event, KEYS.find)) {
+        event.preventDefault()
+        this.tree.focusFilter()
+        return
+      }
+    }
     // Escape lets go of the selection — unless the drawer took it first
     // (src/ui/Drawer.ts), which closes and keeps what the columns show.
     if (event.key === 'Escape' && this.selected !== null) {

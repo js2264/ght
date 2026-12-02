@@ -33,9 +33,12 @@ npm run icons:app         # build/icon.png, after editing the mark
   (`src/engine/`), which runs in Node: the desktop app's main process or `ght serve`. The one
   exception is the site signed in with a token the reader gave it (SPECS §2.3): there the same
   engine runs in the page, and nothing else in the page may use the token. The page gets
-  plain data — a `Snapshot`, then `Change`s (`src/model.ts`) — over the preload's six calls or the
-  server's stream, and asks for actions (SPECS §3.8) the engine checks again and does. Anything that
-  crosses is checked on the receiving side.
+  plain data — a `Snapshot`, then `Change`s (`src/model.ts`) — over the preload's seven calls or the
+  server's stream, and asks for actions (SPECS §3.8, §3.9) the engine checks again and does.
+  Anything that crosses is checked on the receiving side.
+- **git runs as `node/git.ts` runs it**: none of the reader's configuration, no prompt, the token
+  to github.com only and only in git's environment, arguments a list and never a shell line. A
+  working clone's push names its refspec whole and is never forced (SPECS §3.9).
 - **Every REST poll is conditional, and GraphQL is sent only on change** (SPECS §3.2). A new poll
   goes through `GitHub.get`, which keeps the ETags; a new detail is read only when its list said
   something changed, or when it is owed (`stale`).

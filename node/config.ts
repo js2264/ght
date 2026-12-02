@@ -72,11 +72,14 @@ export function parseConfig(text: string): Config {
   const record = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {}
   const keys = (value: unknown): string[] => names(value).map(parseRepoKey).filter((key): key is string => key !== null)
   const webhooks = record['webhooks']
+  const clones = typeof record['clones'] === 'string' ? record['clones'].trim() : ''
   return {
     owners: names(record['owners']).filter((owner) => /^[A-Za-z0-9-]+$/.test(owner)),
     include: keys(record['include']),
     exclude: keys(record['exclude']),
     webhooks: typeof webhooks === 'number' && Number.isInteger(webhooks) ? Math.min(MAX_HOOKS, Math.max(0, webhooks)) : 0,
+    // A folder: absolute, or under ~ (SPECS §3.9).
+    ...(/^(?:\/|~\/|~$)[^\u0000\n\r]{0,1023}$/.test(clones) ? { clones } : {}),
   }
 }
 
@@ -125,6 +128,10 @@ export function configText(config: Config, layout?: Layout): string {
     '# `gh webhook forward` (gh extension install cli/gh-webhook). 0: none.',
     `webhooks: ${config.webhooks ?? 0}`,
     '',
+    '# The folder working clones are made in, one per repository, for the',
+    '# full-window Tree: absolute, or under ~. None until chosen.',
+    config.clones === undefined ? '# clones: ~/ght' : `clones: ${JSON.stringify(config.clones)}`,
+    '',
     ...(layout === undefined
       ? []
       : [
@@ -168,6 +175,8 @@ export function updateConfigText(text: string, config: Config, layout: Layout): 
   doc.set('exclude', config.exclude)
   // Written once it is asked for, so a file that never mentioned it stays as it was.
   if (doc.has('webhooks') || (config.webhooks ?? 0) !== 0) doc.set('webhooks', config.webhooks ?? 0)
+  if (config.clones !== undefined) doc.set('clones', config.clones)
+  else if (doc.has('clones')) doc.delete('clones')
   doc.set('board', boardRecord(layout))
   return doc.toString()
 }

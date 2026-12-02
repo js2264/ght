@@ -97,6 +97,20 @@ protects is the configuration file and the address bar's `#view/owner/name`.
   desktop app's window reload moves to `⇧⌘R`.
 - **Package filters** (SPECS §5.4): PyPI, Bioconductor and bioconda beside the owners, each with its
   mark, several at once — a repository stays when it has a package on any of those lit.
+- **The full-window Tree** (SPECS §6.6, `g`, or the button beside Tree's heading): the selected
+  repository's history over the columns and the board — a bar with the repository, a filter and the
+  working clone's branch, fetch, pull and push; a row per commit with its lanes, what points at it,
+  its subject, checks, author, age and short SHA, which a click copies whole; the commit chosen read
+  whole at the side, its files and what changed in each; a right-click menu on commits and names.
+  `Esc` closes it.
+- **Working clones** (SPECS §3.9) in a folder chosen in Settings (the desktop app's folder dialog,
+  or a path): made and deleted whole from the full-window Tree, and there ght switches, makes,
+  renames and deletes branches (on GitHub too, confirmed, never the default one), merges,
+  cherry-picks and reverts — a stop on conflicts shown with its files, each resolved to a side or by
+  hand, then continued or aborted — tags, resets, stashes, stages, discards and commits as you, and
+  fetches, pulls (fast-forward only) and pushes once confirmed, **never forced**. git runs with none
+  of your configuration and nothing interactive, the token to github.com alone; every operation is
+  checked again by the engine. The desktop app's bridge has a seventh call, the folder dialog.
 - **The selection drawn by the rest stepping back** (SPECS §10): every other card at half its
   opacity, the selected one as it is, a folded metarepo standing for its selected member; a card
   brought into view lifts for a moment instead of glowing blue; Escape, and the board is whole again

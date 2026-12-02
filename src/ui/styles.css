@@ -4492,6 +4492,1007 @@ a.repo-number:hover {
   }
 }
 
+/* ---- the full-window Tree (SPECS §6.6) -----------------------------------
+ * Over the four columns and the board, under the header and above the status
+ * bar: a bar of controls, the history one row per commit across the window,
+ * and a side with the commit chosen and the working clone.
+ */
+
+.panel-column-action {
+  width: 1.55rem;
+  height: 1.55rem;
+  margin: -0.2rem 0 -0.2rem 0.1rem;
+  color: var(--cx-text-faint);
+}
+
+.panel-column-action:hover {
+  color: var(--cx-accent);
+}
+
+.tree-window {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: var(--cx-bg);
+  animation: tree-in 160ms ease-out;
+}
+
+.tree-window[hidden] {
+  display: none;
+}
+
+@keyframes tree-in {
+  from {
+    opacity: 0;
+    transform: scale(0.995);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.tree-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding: 0.5rem 0.6rem 0.5rem 0.9rem;
+  border-bottom: 1px solid var(--cx-border);
+  background: var(--cx-bg-raised);
+}
+
+.tree-bar-title {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.tree-bar-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  color: var(--cx-text-dim);
+}
+
+.tree-bar-name {
+  font-size: var(--cx-step--1);
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.tree-repo {
+  max-width: 19rem;
+  font-weight: 600;
+}
+
+.tree-bar-count {
+  color: var(--cx-text-faint);
+  font: 500 var(--cx-step--2) / 1 var(--cx-mono);
+  white-space: nowrap;
+}
+
+.tree-filter {
+  display: flex;
+  flex: 1 1 13rem;
+  align-items: center;
+  gap: 0.4rem;
+  min-width: 10rem;
+  max-width: 24rem;
+  padding: 0.25rem 0.55rem;
+  border: 1px solid var(--cx-border);
+  border-radius: var(--cx-radius);
+  background: var(--cx-bg);
+  color: var(--cx-text-faint);
+}
+
+.tree-filter:focus-within {
+  border-color: var(--cx-accent);
+}
+
+.tree-filter-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--cx-text);
+  font-size: var(--cx-step--1);
+}
+
+.tree-filter-count {
+  font: 500 var(--cx-step--2) / 1 var(--cx-mono);
+  white-space: nowrap;
+}
+
+.tree-bar-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-left: auto;
+}
+
+.tree-bar-controls .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.tree-bar-branch {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  color: var(--cx-text-dim);
+}
+
+.tree-branch {
+  max-width: 15rem;
+  font-family: var(--cx-mono);
+  font-size: var(--cx-step--1);
+}
+
+.tree-bar-sync,
+.tree-bar-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  color: var(--cx-text-dim);
+  white-space: nowrap;
+}
+
+.tree-bar-sync {
+  font: 500 var(--cx-step--2) / 1 var(--cx-mono);
+}
+
+.tree-bar-note {
+  font-size: var(--cx-step--1);
+}
+
+.tree-main {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: minmax(0, 1fr) clamp(20rem, 27vw, 27rem);
+  min-height: 0;
+}
+
+.tree-history {
+  position: relative;
+  min-width: 0;
+  overflow: auto;
+  outline: none;
+}
+
+.tree-history:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--cx-accent);
+}
+
+/* The columns, and every row under them: the lanes, the commit, its checks, who, when, its SHA. */
+.tree-columns,
+.tree-row {
+  display: grid;
+  grid-template-columns: max(var(--tree-lanes, 2rem), 3.6rem) auto minmax(0, 1fr) 4.8rem minmax(5rem, 9rem) 5.2rem 5.2rem;
+  align-items: center;
+  gap: 0 0.6rem;
+  padding-right: 0.75rem;
+}
+
+.tree-columns {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  height: 1.9rem;
+  border-bottom: 1px solid var(--cx-border);
+  background: color-mix(in srgb, var(--cx-bg) 92%, transparent);
+  color: var(--cx-text-faint);
+  font-size: var(--cx-step--2);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  backdrop-filter: blur(6px);
+}
+
+.tree-columns > :first-child {
+  padding-left: 0.75rem;
+}
+
+.tree-columns > :nth-child(2) {
+  grid-column: 2 / 4;
+}
+
+.tree-columns > :nth-child(5),
+.tree-columns > :nth-child(6) {
+  text-align: right;
+}
+
+.tree-graph {
+  position: relative;
+}
+
+.tree-lanes {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+.tree-lanes .graph-dots circle.is-head {
+  fill: none;
+  stroke: var(--cx-text);
+}
+
+.tree-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tree-row {
+  height: var(--tree-row, 30px);
+  border-bottom: 1px solid color-mix(in srgb, var(--cx-border) 45%, transparent);
+  font-size: var(--cx-step--1);
+  cursor: default;
+}
+
+/* Every cell in its own column, whether or not a name points at the commit. */
+.tree-refs {
+  grid-column: 2;
+}
+
+.tree-subject {
+  grid-column: 3;
+}
+
+.tree-checks {
+  grid-column: 4;
+}
+
+.tree-author {
+  grid-column: 5;
+}
+
+.tree-when {
+  grid-column: 6;
+}
+
+.tree-row .tree-sha {
+  grid-column: 7;
+}
+
+.tree-row:hover {
+  background: color-mix(in srgb, var(--cx-text) 4%, transparent);
+}
+
+.tree-row.is-selected {
+  background: var(--cx-accent-soft);
+  box-shadow: inset 3px 0 0 var(--cx-accent);
+}
+
+.tree-row.is-faded {
+  opacity: 0.32;
+}
+
+.tree-refs {
+  display: inline-flex;
+  gap: 0.2rem;
+  min-width: 0;
+  max-width: 24rem;
+  overflow: hidden;
+}
+
+.tree-ref {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 0.2rem;
+  max-width: 11rem;
+  height: 1.3rem;
+  padding: 0 0.4rem;
+  overflow: hidden;
+  border: 1px solid var(--cx-border-strong);
+  border-radius: 999px;
+  background: var(--cx-bg-raised);
+  color: var(--cx-text-dim);
+  font: 600 var(--cx-step--2) / 1 var(--cx-mono);
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-ref .icon {
+  flex: 0 0 auto;
+}
+
+a.tree-ref:hover {
+  border-color: var(--cx-accent);
+  color: var(--cx-accent);
+}
+
+.tree-ref.is-branch {
+  color: var(--cx-text);
+}
+
+.tree-ref.is-default {
+  border-color: color-mix(in srgb, var(--cx-accent) 60%, transparent);
+  background: var(--cx-accent-soft);
+  color: var(--cx-accent);
+}
+
+/* The branch checked out stands out by its weight and its mark, not a colour of its own. */
+.tree-ref.is-current,
+.tree-ref.is-head {
+  border-color: var(--cx-text);
+  background: var(--cx-text);
+  color: var(--cx-bg);
+}
+
+.tree-ref.is-local {
+  border-style: dotted;
+}
+
+.tree-ref.is-remote {
+  border-style: dashed;
+  background: none;
+}
+
+.tree-ref.is-tag {
+  border-style: dashed;
+}
+
+.tree-subject {
+  overflow: hidden;
+  color: var(--cx-text);
+  font-size: var(--cx-step-0);
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-subject:hover {
+  text-decoration: underline;
+}
+
+.tree-row.is-merge .tree-subject {
+  color: var(--cx-text-dim);
+}
+
+.tree-row.is-head .tree-subject {
+  font-weight: 650;
+}
+
+.tree-checks {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.tree-author {
+  overflow: hidden;
+  color: var(--cx-text-dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-when {
+  color: var(--cx-text-faint);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.tree-sha {
+  justify-self: end;
+  padding: 0.15rem 0.3rem;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: none;
+  color: var(--cx-text-dim);
+  font: 500 var(--cx-step--2) / 1.2 var(--cx-mono);
+  cursor: copy;
+}
+
+.tree-sha:hover,
+.tree-sha:focus-visible {
+  border-color: var(--cx-border-strong);
+  background: var(--cx-bg-raised);
+  color: var(--cx-text);
+}
+
+.tree-sha.is-whole {
+  justify-self: start;
+  max-width: 100%;
+  text-align: left;
+  white-space: normal;
+  word-break: break-all;
+}
+
+.tree-detail-kv dd {
+  min-width: 0;
+}
+
+.tree-empty {
+  display: grid;
+  place-items: center;
+  gap: 0.5rem;
+  padding: 5rem 1rem;
+  color: var(--cx-text-dim);
+  text-align: center;
+}
+
+.tree-more {
+  padding: 0.6rem 1rem;
+}
+
+.tree-side {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  min-width: 0;
+  padding: 0.75rem;
+  overflow: auto;
+  border-left: 1px solid var(--cx-border);
+  background: var(--cx-bg-sunken);
+}
+
+.tree-detail,
+.tree-clone {
+  padding: 0.75rem 0.85rem;
+  border: 1px solid var(--cx-border);
+  border-radius: 10px;
+  background: var(--cx-bg-raised);
+  box-shadow: var(--cx-shadow-1);
+}
+
+.tree-detail-empty {
+  margin: 0;
+}
+
+.tree-detail-subject {
+  margin: 0 0 0.45rem;
+  font-size: var(--cx-step-0);
+  font-weight: 650;
+  line-height: 1.35;
+}
+
+.tree-detail-refs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-bottom: 0.5rem;
+}
+
+.tree-detail-refs:empty {
+  display: none;
+}
+
+.tree-detail-kv {
+  font-size: var(--cx-step--1);
+}
+
+.tree-detail-parents {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2rem;
+}
+
+.tree-detail-parents .tree-sha {
+  justify-self: start;
+}
+
+.tree-detail-body {
+  max-height: 14rem;
+  margin: 0.55rem 0;
+  padding: 0.5rem 0.6rem;
+  overflow: auto;
+  border-radius: 6px;
+  background: var(--cx-bg-sunken);
+  font: var(--cx-step--1) / 1.5 var(--cx-mono);
+  white-space: pre-wrap;
+}
+
+.tree-files-head {
+  margin: 0.65rem 0 0.3rem;
+  color: var(--cx-text-dim);
+  font-size: var(--cx-step--1);
+}
+
+.tree-file-list {
+  display: grid;
+  gap: 0.15rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tree-file {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 3.5rem auto;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: var(--cx-step--2);
+}
+
+.tree-file-path {
+  overflow: hidden;
+  font-family: var(--cx-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* What a file gained and lost, as two lengths: the numbers say which is which, never a colour. */
+.tree-file-bar {
+  display: flex;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--cx-bg-sunken);
+}
+
+.tree-file-bar .is-add {
+  background: var(--cx-text-dim);
+}
+
+.tree-file-bar .is-del {
+  background: color-mix(in srgb, var(--cx-text-dim) 35%, transparent);
+}
+
+.tree-file-count {
+  color: var(--cx-text-faint);
+  font-family: var(--cx-mono);
+  white-space: nowrap;
+}
+
+.tree-detail-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0.75rem 0 0;
+}
+
+.tree-detail-links .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  text-decoration: none;
+}
+
+.tree-side-head {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0 0 0.5rem;
+  color: var(--cx-text-dim);
+  font-size: var(--cx-step--2);
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.clone-path {
+  display: block;
+  max-width: 100%;
+  margin: -0.3rem 0 0.4rem -0.25rem;
+  padding: 0.1rem 0.25rem;
+  overflow: hidden;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: none;
+  color: var(--cx-text-faint);
+  font: 500 var(--cx-step--2) / 1.2 var(--cx-mono);
+  letter-spacing: 0;
+  text-overflow: ellipsis;
+  text-transform: none;
+  white-space: nowrap;
+  cursor: copy;
+}
+
+.clone-path:hover {
+  border-color: var(--cx-border-strong);
+  color: var(--cx-text);
+}
+
+/* An operation stopped on conflicts: chromokit's word for conflicts is danger, said with the icon and the words. */
+.clone-operation {
+  margin-bottom: 0.6rem;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid color-mix(in srgb, var(--cx-danger) 45%, var(--cx-border));
+  border-radius: 8px;
+  background: var(--cx-danger-soft);
+  font-size: var(--cx-step--1);
+}
+
+.clone-operation p {
+  margin: 0;
+}
+
+.clone-operation .icon {
+  color: var(--cx-danger);
+  vertical-align: -2px;
+}
+
+.clone-operation-acts {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.4rem;
+  margin-top: 0.5rem;
+}
+
+.clone-group {
+  margin-top: 0.65rem;
+}
+
+.clone-group-head {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0 0 0.3rem;
+  color: var(--cx-text-dim);
+  font-size: var(--cx-step--2);
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+.clone-group-head .btn:first-of-type {
+  margin-left: auto;
+}
+
+.clone-group-head .btn {
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+summary.clone-group-head {
+  cursor: pointer;
+}
+
+.clone-files,
+.clone-list {
+  display: grid;
+  gap: 1px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.clone-file,
+.clone-item {
+  display: grid;
+  grid-template-columns: 1rem minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 1.7rem;
+  padding: 0.1rem 0.3rem;
+  border-radius: 5px;
+  font-size: var(--cx-step--1);
+}
+
+.clone-file:hover,
+.clone-item:hover {
+  background: var(--cx-bg-sunken);
+}
+
+.clone-file-mark {
+  display: inline-flex;
+  color: var(--cx-text-faint);
+}
+
+.clone-file.is-conflicted .clone-file-mark {
+  color: var(--cx-danger);
+}
+
+.clone-file-path,
+.clone-item-name {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--cx-mono);
+  font-size: var(--cx-step--2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.clone-file-dir {
+  color: var(--cx-text-faint);
+}
+
+.clone-file-word,
+.clone-item-sync {
+  color: var(--cx-text-faint);
+  font: var(--cx-step--2) / 1 var(--cx-mono);
+  white-space: nowrap;
+}
+
+.clone-file-acts,
+.clone-item-acts {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.clone-file-acts {
+  opacity: 0.5;
+}
+
+.clone-file:hover .clone-file-acts,
+.clone-file:focus-within .clone-file-acts {
+  opacity: 1;
+}
+
+.btn-tiny {
+  padding: 0.08rem 0.35rem;
+  font-size: var(--cx-step--2);
+}
+
+.btn-icon.btn-tiny {
+  width: 1.45rem;
+  height: 1.45rem;
+  padding: 0;
+}
+
+.clone-none {
+  margin: 0.1rem 0 0.2rem;
+  font-size: var(--cx-step--2);
+}
+
+.clone-commit-box {
+  display: grid;
+  gap: 0.4rem;
+  margin-top: 0.65rem;
+}
+
+.clone-commit-box[hidden] {
+  display: none;
+}
+
+.clone-message {
+  width: 100%;
+  min-height: 3.6rem;
+  font-size: var(--cx-step--1);
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.clone-commit-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.clone-commit-hint {
+  font-size: var(--cx-step--2);
+}
+
+.clone-commit {
+  max-width: 70%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.clone-item.is-current {
+  background: var(--cx-bg-sunken);
+}
+
+.clone-item-name.is-button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--cx-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.clone-item-name.is-button:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.clone-item-name.is-button:disabled {
+  font-weight: 650;
+  cursor: default;
+}
+
+.clone-tag-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin: 0.3rem 0 0;
+}
+
+.clone-foot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 0.85rem;
+}
+
+.clone-remove {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.clone-remove:hover {
+  color: var(--cx-danger);
+}
+
+.tree-clone .hint.is-problem,
+.tree-detail .hint.is-problem {
+  color: var(--cx-danger);
+}
+
+@media (max-width: 960px) {
+  .tree-main {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) minmax(0, 42%);
+  }
+
+  .tree-side {
+    border-top: 1px solid var(--cx-border);
+    border-left: 0;
+  }
+
+  .tree-columns,
+  .tree-row {
+    grid-template-columns: max(var(--tree-lanes, 2rem), 3.6rem) auto minmax(0, 1fr) 4.8rem 4.8rem 5.2rem;
+  }
+
+  .tree-columns > :nth-child(4),
+  .tree-author {
+    display: none;
+  }
+}
+
+/* ---- the right-click menu ------------------------------------------------- */
+
+.ctx-menu {
+  position: fixed;
+  z-index: 1000;
+  min-width: 14rem;
+  max-width: 22rem;
+  padding: 0.3rem;
+  border: 1px solid var(--cx-border);
+  border-radius: 9px;
+  outline: none;
+  background: var(--cx-bg-raised);
+  box-shadow: var(--cx-shadow-2);
+  animation: ctx-in 90ms ease-out;
+}
+
+@keyframes ctx-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.ctx-heading {
+  padding: 0.35rem 0.55rem 0.25rem;
+  overflow: hidden;
+  color: var(--cx-text-faint);
+  font-size: var(--cx-step--2);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ctx-item {
+  display: grid;
+  grid-template-columns: 1rem minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.55rem;
+  width: 100%;
+  padding: 0.38rem 0.55rem;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--cx-text);
+  font-size: var(--cx-step--1);
+  text-align: left;
+  cursor: pointer;
+}
+
+.ctx-item:hover,
+.ctx-item:focus {
+  outline: none;
+  background: var(--cx-accent-soft);
+}
+
+.ctx-item.is-danger {
+  color: var(--cx-danger);
+}
+
+.ctx-item.is-danger:hover,
+.ctx-item.is-danger:focus {
+  background: var(--cx-danger-soft);
+}
+
+.ctx-item[aria-disabled='true'] {
+  color: var(--cx-text-faint);
+  cursor: default;
+}
+
+.ctx-item[aria-disabled='true']:hover,
+.ctx-item[aria-disabled='true']:focus {
+  background: none;
+}
+
+.ctx-icon {
+  display: inline-flex;
+  color: var(--cx-text-dim);
+}
+
+.ctx-item.is-danger .ctx-icon {
+  color: inherit;
+}
+
+.ctx-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ctx-hint {
+  color: var(--cx-text-faint);
+  font: var(--cx-step--2) / 1 var(--cx-mono);
+}
+
+.ctx-separator {
+  height: 1px;
+  margin: 0.3rem 0.35rem;
+  background: var(--cx-border);
+}
+
+/* ---- small pieces for the working clone's dialogs and Settings ------------- */
+
+.confirm-code {
+  padding: 0 0.25rem;
+  border-radius: 4px;
+  background: var(--cx-bg-sunken);
+  font: var(--cx-step--1) var(--cx-mono);
+}
+
+.confirm-list {
+  margin: 0.3rem 0;
+  padding-left: 1.1rem;
+  font-size: var(--cx-step--1);
+}
+
+.confirm-caution.is-quiet {
+  color: var(--cx-text-dim);
+}
+
+.settings-folder-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.settings-folder {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-family: var(--cx-mono);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
