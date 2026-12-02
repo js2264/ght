@@ -36,6 +36,7 @@
     "icons": "node scripts/build-icons.mjs",
     "icons:app": "node scripts/make-app-icon.mjs",
     "gallery": "node scripts/ui-gallery.mjs gallery",
+    "check:site": "node scripts/site-check.mjs",
     "preversion": "npm run typecheck && npm test",
     "version": "node scripts/changelog-check.mjs"
   },

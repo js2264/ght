@@ -1,61 +1,90 @@
 /**
- * Signing the site in with a token (SPECS §2.3): what it does, where the token
- * is kept and who else can read it there, and the one field. Checked with
- * GitHub before it is kept; then the page opens again, signed in.
+ * The site's sign-in (SPECS §2.3): with no token kept in this browser, the
+ * page is this and nothing else — the mark, one field, a link to make a
+ * token. A token pasted is sent at once, one typed on Enter; GitHub is asked
+ * whose it is (`/user`) before it is kept, and the page opens again, signed
+ * in. Nothing of GitHub's and nothing made up is drawn before that.
  */
 
-import { forgetToken, signIn } from '../app/web'
+import { forgetToken, looksLikeToken, signIn } from '../app/web'
 import { el, link } from './dom'
-import { Modal } from './Modal'
+import { icon } from './icons'
+import { mark } from './mark'
 
 /** A classic token with the scopes gh asks for, its name filled in. */
 export const NEW_TOKEN_URL = 'https://github.com/settings/tokens/new?scopes=repo,read:org,workflow&description=ght%20on%20the%20web'
 
-export function openSignIn(reload: () => void = () => window.location.reload()): void {
-  void new Modal({
-    title: 'Sign in with a token',
-    variant: 'confirm',
-    body: (close) => {
-      const field = el('input', { class: 'cx-input', type: 'password', placeholder: 'ghp_… or github_pat_…', attrs: { 'aria-label': 'Your GitHub token', autocomplete: 'off', spellcheck: 'false' } })
-      const note = el('p', { class: 'confirm-note', attrs: { role: 'status' } })
-      const go = el('button', { class: 'btn btn-primary', type: 'button', text: 'sign in' })
-      const cancel = el('button', { class: 'btn', type: 'button', text: 'cancel' })
-      cancel.addEventListener('click', close)
-      const submit = (): void => {
-        go.setAttribute('disabled', '')
-        note.classList.remove('is-problem')
-        note.textContent = 'Asking GitHub whom it signs in as…'
-        void signIn(field.value).then((answer) => {
-          if (answer.ok) {
-            note.textContent = `Signed in as ${answer.login}.`
-            close()
-            reload()
-            return
-          }
-          go.removeAttribute('disabled')
-          note.textContent = answer.message
-          note.classList.add('is-problem')
-        })
-      }
-      go.addEventListener('click', submit)
-      field.addEventListener('keydown', (event) => {
-        if (event.key === 'Enter') submit()
-      })
-      return el(
-        'div',
-        { class: 'confirm' },
-        el('p', { class: 'confirm-lead' }, 'This page reads your repositories with a token you give it, from this tab, as the desktop app does with gh’s — your board, your inbox, the actions.'),
-        el('label', { class: 'settings-field' }, el('span', { class: 'settings-label', text: 'token' }), field, el('span', { class: 'hint' }, link(NEW_TOKEN_URL, { text: 'Make a classic one' }), ' with repo, read:org and workflow, as gh has. A fine-grained one works too, but GitHub shows notifications only to a classic one.')),
-        el('p', { class: 'hint sign-warning', text: `Kept in this browser, so the site opens signed in. Every page of ${window.location.origin} can read what is kept there — your other GitHub Pages sites, this site's previews — so give it no more than it needs; sign out in About to forget it.` }),
-        el('p', { class: 'hint', text: 'What a tab cannot do: forward webhooks (that takes gh), clone histories (Tree reads them through GitHub instead), read Bioconductor (it does not let a browser).' }),
-        note,
-        el('div', { class: 'settings-actions' }, cancel, go),
-      )
-    },
+const KEPT = 'Kept in this browser.'
+
+export function signInPage(reload: () => void = () => window.location.reload()): HTMLElement {
+  const field = el('input', {
+    class: 'gate-input',
+    type: 'password',
+    placeholder: 'GitHub token',
+    attrs: { 'aria-label': 'GitHub token', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'go' },
   })
+  const go = el('button', { class: 'gate-go', type: 'submit', title: 'Sign in', attrs: { 'aria-label': 'Sign in' } }, icon('arrow-right', { size: 16 }))
+  const note = el('p', { class: 'gate-note', text: KEPT, attrs: { role: 'status', 'aria-live': 'polite' } })
+  const form = el(
+    'form',
+    { class: 'gate-card', attrs: { novalidate: '', 'aria-label': 'Sign in to ght' } },
+    el('span', { class: 'gate-mark', attrs: { 'aria-hidden': 'true' } }, mark()),
+    el('h1', { class: 'gate-title', text: 'ght' }),
+    el('div', { class: 'gate-field' }, field, go),
+    note,
+    link(NEW_TOKEN_URL, { class: 'gate-new' }, 'Create a token', icon('arrow-up-right', { size: 12 })),
+  )
+  const page = el('main', { class: 'gate' }, form)
+
+  let busy = false
+  const say = (text: string, state: 'idle' | 'busy' | 'problem' | 'ok'): void => {
+    note.textContent = text
+    note.dataset['state'] = state
+    form.dataset['state'] = state
+  }
+  const submit = (): void => {
+    if (busy) return
+    if (field.value.trim() === '') {
+      field.focus()
+      return
+    }
+    busy = true
+    field.readOnly = true
+    go.disabled = true
+    say('Asking GitHub…', 'busy')
+    void signIn(field.value).then((answer) => {
+      busy = false
+      field.readOnly = false
+      go.disabled = false
+      if (answer.ok) {
+        say(`Signed in as ${answer.login}.`, 'ok')
+        reload()
+        return
+      }
+      say(answer.message, 'problem')
+      // Drawn again, so that the shake plays at every refusal.
+      form.classList.remove('is-refused')
+      void form.offsetWidth
+      form.classList.add('is-refused')
+      field.focus()
+      field.select()
+    })
+  }
+  form.addEventListener('submit', (event) => {
+    event.preventDefault()
+    submit()
+  })
+  // A token pasted whole goes at once; anything typed waits for Enter.
+  field.addEventListener('input', (event) => {
+    if (form.dataset['state'] === 'problem') say(KEPT, 'idle')
+    if ((event as InputEvent).inputType === 'insertFromPaste' && looksLikeToken(field.value)) submit()
+  })
+  form.addEventListener('animationend', () => form.classList.remove('is-refused'))
+  requestAnimationFrame(() => field.focus())
+  return page
 }
 
-/** Forget the token, the board and the lists kept with it, and open the demo again. */
+/** Forget the token, the board and the lists kept with it: the sign-in again. */
 export function signOut(reload: () => void = () => window.location.reload()): void {
   forgetToken()
   reload()

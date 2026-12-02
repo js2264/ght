@@ -23,6 +23,7 @@
 
 import type { BuildState, PackageInfo, PackageRef, Registry } from '../model'
 import { normalizePython } from './packages'
+import { unbound } from './github'
 
 type Json = Record<string, unknown>
 
@@ -58,7 +59,7 @@ export class Registries {
   private readonly browser: boolean
 
   constructor(options: RegistryOptions = {}) {
-    this.fetcher = options.fetch ?? fetch
+    this.fetcher = unbound(options.fetch)
     this.now = options.now ?? Date.now
     this.browser = options.browser === true
   }

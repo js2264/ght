@@ -3,8 +3,8 @@
 ght (*GitHub tracker*) is a board of the GitHub repositories one person maintains: one card per
 repository, five views of the same cards — **commits**, **pull requests**, **Actions**,
 **issues**, **releases** — kept current as things happen, and a link from every name on screen to where it is on GitHub. It is a
-desktop app for macOS first, the same page served to a browser by `ght serve`, and a demo on GitHub
-Pages.
+desktop app for macOS first, the same page served to a browser by `ght serve`, and a site on GitHub
+Pages that asks for a GitHub token before it shows anything.
 
 This document is the contract. A change that alters behaviour changes the section that governs it,
 and CHANGELOG.md's Unreleased list, in the same commit (CLAUDE.md).
@@ -13,8 +13,8 @@ and CHANGELOG.md's Unreleased list, in the same commit (CLAUDE.md).
 
 1. **The token is `gh`'s.** ght never asks for a token, never stores one, and never lets one reach
    a page: it runs `gh auth token` in the process that talks to GitHub (§3.1). The one exception is
-   the site, which has no process to run gh in: there the reader may give it a token of their own,
-   which it keeps in the browser and says who else can read it there (§2.3).
+   the site, which has no process to run gh in: there the reader gives it a token of their own, and
+   it shows nothing until given one; it keeps the token in the browser (§2.3).
 2. **The page never talks to GitHub.** Every request is made by the engine, in Node — the desktop
    app's main process or `ght serve` — and the page receives plain data (§2). On the site signed in
    with a token, the same engine runs in the page (§2.3).
@@ -53,13 +53,16 @@ the page belongs to.
 
 ### 2.2 The demo
 
-The site, its archived copies and its pull request previews are on GitHub Pages, which runs no
-process that could hold a token. They run the demo (`src/demo/`): the **names** of real public
-repositories of js2264 and koszullab, so the board reads as it will on the desktop, with **made-up
-activity** under them — commits, branches, pull requests, runs — that moves as the real thing does:
+The demo (`src/demo/`) is the development page's: `npm run dev` with `?demo`, or `?still` (below).
+The gallery and the window's tests run on it, and nothing else does: no build has it — not the
+site's, nor the desktop app's, nor `ght serve`'s. `import.meta.env.DEV` keeps it out of
+`src/app/connect.ts` in a build, and the build drops its modules (`vite.config.ts`). It shows the
+**names** of real public repositories of js2264 and koszullab, so the board reads as it will on the
+desktop, with **made-up activity** under them — commits, branches, pull requests, runs — that moves as the real thing does:
 runs tick through their jobs and finish, pushes land and start workflows, Dependabot opens pull
 requests, reviews arrive. The status bar and About say it is sample data. No private repository is
-named, because the demo is published, and no avatar is fetched. The demo's arrangement opens with
+named, because the demo's pictures are published with every pull request, and no avatar is
+fetched. The demo's arrangement opens with
 two metarepos, one open and one folded, and what the reader arranges is kept in the browser; its
 owners and repositories are fixed. Its repositories' facts, packages and histories are made up too
 (`src/demo/facts.ts`, `src/demo/graph.ts`): versions, downloads and builds are sample numbers, and
@@ -77,18 +80,29 @@ twice (`scripts/ui-gallery.mjs`).
 
 ### 2.3 The site, signed in
 
-GitHub Pages runs no process that could hold a token, so on the site the reader may give one: **sign
-in**, in the header (and in About and the palette), asks for a token — a classic one with gh's
-scopes (`repo`, `read:org`, `workflow`), linked to GitHub's form filled in; a fine-grained one works,
-but GitHub shows notifications only to a classic one — checks it with GitHub (`/user`), keeps it,
-and opens the page again signed in (`src/app/web.ts`, `src/ui/SignIn.ts`). It is **kept in this
-browser** (`localStorage`), so the site opens signed in, and the dialog says that every page of
-the origin can read it there — the reader's other Pages sites, this site's previews. **Sign out**
-(About, the palette) forgets it, and the board and the lists kept beside it.
+GitHub Pages runs no process that could hold a token, so the site asks the reader for one before
+anything else. With no token kept, the page is **the sign-in** and nothing else (`src/ui/SignIn.ts`):
 
-Signed in, the engine the desktop app runs in its main process runs in the page, with the browser's
-`fetch` and only the headers a cross-origin preflight lets through (no user agent, no API version);
-what it cannot do there, it says:
+- ght's mark, and one field for the token;
+- *Create a token*: GitHub's form for a classic token with gh's scopes (`repo`, `read:org`,
+  `workflow`), filled in. A fine-grained token works too, but GitHub shows notifications only to a
+  classic one;
+- *Kept in this browser.*
+
+A token pasted whole is sent at once; one typed is sent on Enter. GitHub is asked whose it is
+(`/user`). A refusal is said in a few words — *That is not a GitHub token.*, *GitHub refused this
+token.*, or why GitHub could not be reached — and the field shakes once. Accepted, the token is
+kept and the page opens again, signed in.
+
+It is **kept in this browser** (`localStorage`), where every page of the origin can read it — the
+reader's other Pages sites, this site's previews — so the site and its previews open signed in.
+**Sign out** (About, the palette) forgets it, with the board and the lists kept beside it, and the
+page is the sign-in again.
+
+Signed in, the engine the desktop app runs in its main process runs in the page. It uses the
+browser's `fetch`, called as a plain function, as a browser requires (`unbound`,
+`src/engine/github.ts`), and sends only the headers a cross-origin preflight lets through (no user
+agent, no API version). What it cannot do there, it says:
 
 - **No webhooks**: forwarding them takes gh (§3.7).
 - **No clone**: Tree reads the history through GitHub's API instead (`src/engine/remote-history.ts`)
@@ -101,7 +115,12 @@ what it cannot do there, it says:
 - **The configuration** — the owners, the lists, the board — is kept in the browser beside the
   token, and Settings says so.
 
-`?demo` and `?still` show the demo whatever is kept.
+`?demo` and `?still` are the development page's (§2.2); the site has no demo to show.
+`scripts/site-check.mjs` (`npm run check:site`, run in CI) opens the site's build in Chromium,
+against a fake GitHub that answers as GitHub's CORS does. It checks that the page is the sign-in
+alone, that a refused token is said so, that a pasted one ends on a board with Tree, Issues and
+Releases drawn, that every request is one a tab may send, and that signing out comes back to the
+sign-in.
 
 ## 3. The engine
 
@@ -587,7 +606,8 @@ and the key handler read.
 
 chromosomix's scheme (docs/deploy.md):
 
-- **The site** at the root of GitHub Pages is the newest build of `main`, on the demo.
+- **The site** at the root of GitHub Pages is the newest build of `main`; like every copy below, it
+  asks for a token first (§2.3).
 - **Every push to main** is also kept at `v/<commit>/` — the last twenty, every release for ever
   (also at `v/<tag>/`), and the oldest build of each version — on the `pages-archive` branch.
 - **Every pull request** from a branch of the repository is previewed at `pr/<number>/`, replaced on
@@ -654,9 +674,10 @@ One pull request per step, in this order:
    failing Bioconductor builds and of releases not yet published.
 4. Done: the status bar's inbox (your notifications, §6.3) and activity feed; webhook forwarding
    (`gh webhook forward`, §3.7) for instant updates where you administer the repository.
-5. **This one**: the Issues and Releases views (§5.6, §5.7, on `r` and `t`), and the actions —
-   re-run failed jobs, cancel a run, start a manual workflow, mark notifications read, approve and
-   merge — each confirmed (§3.8).
+5. Done: the Issues and Releases views (§5.6, §5.7, on `r` and `t`), and the actions — re-run
+   failed jobs, cancel a run, start a manual workflow, mark notifications read, approve and merge —
+   each confirmed (§3.8); the site signed in with a token (§2.3), which it asks for before anything
+   else.
 6. The full-window Tree: the history across the whole window, a row per commit with everything
    known of it, a bar of controls and a right-click menu, short SHAs copied on a click; and working
    clones in a folder you choose, where it switches, makes and deletes branches, cherry-picks,

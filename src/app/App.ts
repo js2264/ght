@@ -33,7 +33,8 @@ import { LEFT_1, LEFT_2, RIGHT_3, RIGHT_4, SidePanel } from '../ui/SidePanel'
 import { StatusBar } from '../ui/StatusBar'
 import { confirmApprove, confirmCancel, confirmMarkAllRead, confirmMerge, confirmRerun, openDispatch, type Actor } from '../ui/confirm'
 import { toast } from '../ui/toast'
-import { openSignIn, signOut } from '../ui/SignIn'
+import { signOut } from '../ui/SignIn'
+import { mark } from '../ui/mark'
 import { ChecksCard } from '../ui/checksCard'
 import { ThemeToggle } from '../ui/ThemeToggle'
 import { versionPicker } from '../ui/VersionPicker'
@@ -166,9 +167,6 @@ export class App {
     palette.addEventListener('click', () => this.openPalette())
 
     const source = link(REPO_URL, { class: 'btn btn-icon', title: 'ght on GitHub', attrs: { 'aria-label': 'ght on GitHub' } }, icon('github'))
-    // The site shows the demo until it is signed in with a token (SPECS §2.3).
-    const signIn = TARGET === 'web' && engine.source === 'demo' ? el('button', { class: 'btn sign-in', type: 'button', title: 'Sign in with a GitHub token: your own repositories, in this tab' }, icon('log-in', { size: 14 }), 'sign in') : null
-    signIn?.addEventListener('click', () => openSignIn())
 
     const head = el(
       'header',
@@ -186,7 +184,6 @@ export class App {
       el(
         'div',
         { class: 'head-actions' },
-        signIn,
         this.theme.el,
         iconButton('settings', withKey('Settings: owners, repositories, the board', KEYS.settings), () => this.openSettings()),
         iconButton('keyboard', withKey('Keyboard shortcuts', KEYS.shortcuts), () => openShortcuts(this.commands())),
@@ -475,11 +472,8 @@ export class App {
       { id: 'settings', title: 'Settings', hint: 'owners, repositories, the board', group: 'App', keys: KEYS.settings, icon: 'settings', run: () => this.openSettings() },
       { id: 'theme', title: 'Theme', group: 'App', keys: KEYS.theme, icon: 'sun', state: this.theme.state, run: () => this.theme.cycle() },
       { id: 'about', title: 'About ght', group: 'App', icon: 'info', run: () => this.openAbout() },
-      ...(TARGET !== 'web'
-        ? []
-        : this.engine.source === 'demo'
-          ? [{ id: 'sign-in', title: 'Sign in with a token', hint: 'your own repositories, in this tab', group: 'App' as const, icon: 'log-in' as const, run: () => openSignIn() }]
-          : [{ id: 'sign-out', title: 'Sign out', hint: 'forget the token kept in this browser', group: 'App' as const, icon: 'log-out' as const, run: () => signOut() }]),
+      // The site signed in with a token (SPECS §2.3): signing out goes back to the sign-in.
+      ...(TARGET === 'web' && this.engine.source === 'github' ? [{ id: 'sign-out', title: 'Sign out', hint: 'forget the token kept in this browser', group: 'App' as const, icon: 'log-out' as const, run: () => signOut() }] : []),
     ]
   }
 
@@ -509,11 +503,7 @@ export class App {
           { class: 'about' },
           el('div', { class: 'about-brand' }, el('span', { class: 'brand-mark is-large', attrs: { 'aria-hidden': 'true' } }, mark()), el('div', {}, el('p', { class: 'about-name', text: 'ght' }), el('p', { class: 'about-line', text: 'A tracker for the GitHub repositories you maintain.' }))),
           el('dl', { class: 'cx-kv about-kv' }, el('dt', { text: 'build' }), el('dd', { text: buildLine() }), el('dt', { text: 'data' }), el('dd', { text: status.source === 'demo' ? 'sample data, made up on real public repository names' : TARGET === 'web' ? `GitHub, as ${status.me?.login ?? '…'}, with a token kept in this browser` : `GitHub, as ${status.me?.login ?? '…'} through gh` })),
-          TARGET !== 'web'
-            ? null
-            : status.source === 'demo'
-              ? el('p', { class: 'hint about-sign' }, 'Your own repositories, here: ', button('sign in with a token', () => openSignIn(), { class: 'btn btn-small' }), ' — or the desktop app and ght serve, which read them through gh.')
-              : el('p', { class: 'hint about-sign' }, 'Signed in with a token kept in this browser. ', button('sign out', () => signOut(), { class: 'btn btn-small' }), ' forgets it, with the board and the lists kept beside it.'),
+          TARGET === 'web' && status.source === 'github' ? el('p', { class: 'hint about-sign' }, 'Signed in with a token kept in this browser. ', button('sign out', () => signOut(), { class: 'btn btn-small' }), ' forgets it, with the board and the lists kept beside it.') : null,
           TARGET === 'web' ? versionPicker() : null,
           el('p', { class: 'about-foot' }, link(REPO_URL, { text: 'Source on GitHub' }), ' · All rights reserved.'),
         ),
@@ -540,17 +530,5 @@ export class App {
   }
 }
 
-/** ght's mark: two lanes of a commit graph, one branching off and coming back, on chromokit's dark plate. */
-function mark(): SVGElement {
-  const NS = 'http://www.w3.org/2000/svg'
-  const svg = document.createElementNS(NS, 'svg')
-  svg.setAttribute('viewBox', '0 0 64 64')
-  svg.innerHTML =
-    "<rect width='64' height='64' rx='14' fill='#17181a'/>" +
-    "<path d='M22 14v36M22 24c0 8 20 6 20 16v10' fill='none' stroke='#6ba4e8' stroke-width='5' stroke-linecap='round'/>" +
-    "<circle cx='22' cy='18' r='5' fill='#17181a' stroke='#ffffff' stroke-width='4'/>" +
-    "<circle cx='42' cy='46' r='5' fill='#17181a' stroke='#fe7ca1' stroke-width='4'/>"
-  return svg
-}
 
 

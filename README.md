@@ -24,7 +24,7 @@ link from every name on screen to where it is on GitHub.
   and a feed of what happened on the board (`f`); where you administer a repository, its webhooks
   can be forwarded to ght for updates the moment they happen.
 
-The demo, on recorded data, is at <https://js2264.github.io/ght/>.
+The site is at <https://js2264.github.io/ght/>: it asks for a GitHub token, then shows your board.
 
 ## Run it
 
@@ -42,10 +42,10 @@ brew install gh
 gh auth login
 ```
 
-**On the site**, <https://js2264.github.io/ght/>: **sign in** with a GitHub token, and the page reads
-your own repositories from the tab, as the desktop app does with gh's — kept in the browser until
-you sign out (in About). A tab cannot forward webhooks, clone histories (Tree reads them through
-GitHub instead) or read Bioconductor.
+**On the site**, <https://js2264.github.io/ght/>: paste a GitHub token (*Create a token* makes a
+classic one with gh's scopes), and the page reads your own repositories from the tab, as the desktop
+app does with gh's. The token is kept in the browser until you sign out (in About). A tab cannot
+forward webhooks, clone histories (Tree reads them through GitHub instead) or read Bioconductor.
 
 **In a browser**, from a clone:
 
@@ -106,10 +106,11 @@ on GitHub · `/` filter · `⌘R` refresh · `⌘T` theme · `,` settings · `�
 
 ```bash
 npm ci                 # ELECTRON_SKIP_BINARY_DOWNLOAD=1 to skip Electron's binary
-npm run dev            # the page on the demo, at http://localhost:5173
+npm run dev            # the page at http://localhost:5173: the sign-in, or ?demo for the demo
 npm test               # the suite
 npm run typecheck
 npm run gallery        # screenshots of every view and panel, light and dark, against npm run dev
+npm run check:site     # the built site signed in, in Chromium, against a fake GitHub
 ```
 
 `GHT_API=http://127.0.0.1:7337 npm run dev` drives the dev page off a running `ght serve` instead of

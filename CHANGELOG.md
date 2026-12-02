@@ -78,10 +78,12 @@ protects is the configuration file and the address bar's `#view/owner/name`.
   request's ring, *4/5*; under the pointer, each check with its job, its workflow and its state,
   linked to its run — read when the pointer rests on the ring, one query for that commit.
 - **A failure is a filled square with rounded corners**, a pass a filled dot: no more struck circle.
-- **The site signed in with a token** (SPECS §2.3): *sign in* asks for a GitHub token, checks it,
-  keeps it in the browser (and says who else can read it there), and runs the engine in the page —
-  the board, the inbox, the actions, as the desktop app has them; Tree reads histories through
-  GitHub's API; no webhooks, no Bioconductor in a tab. *Sign out* forgets it.
+- **The site signed in with a token** (SPECS §2.3): with no token kept, the site is a sign-in and
+  nothing else — the mark, one field, *Create a token* — and a token pasted is sent at once. It is
+  checked with GitHub, kept in the browser, and the engine runs in the page — the board, the inbox,
+  the actions, as the desktop app has them; Tree reads histories through GitHub's API; no webhooks,
+  no Bioconductor in a tab. *Sign out* forgets it and shows the sign-in again. `npm run check:site`
+  signs the built site in, in Chromium, against a fake GitHub that answers as GitHub's CORS does.
 - **The actions** (SPECS §3.8), each confirmed in a dialog that says what will happen and done by
   the engine: re-run a run's failed jobs, cancel a run, start a workflow by hand with the inputs its
   file declares, approve and merge a pull request (the methods its repository allows, a caution
@@ -102,7 +104,8 @@ protects is the configuration file and the address bar's `#view/owner/name`.
 - **A branch's name goes to the repository at that branch** (`/tree/<branch>`), on the cards, in
   Tree and in Triage; a branch picked in a card's dropdown is drawn at once.
 - **The grip works in every order**: a drag started in another order brings your order back first.
-- **The demo** on recorded data, moving, for the site and the previews (SPECS §2.2).
+- **The demo** on recorded data, moving, for the development page (`?demo`), the gallery and the
+  tests (SPECS §2.2); no build has it.
 - **The desktop app** (SPECS §9.1): Electron 43.7.9, the engine in the main process, a sandboxed
   window on its own `app://` scheme; macOS `.dmg` and `.zip` for Apple silicon and Intel.
 - **`ght serve`** (SPECS §9.2): the same engine behind a local server, for a browser tab.

@@ -44,6 +44,7 @@ const LUCIDE = [
   'refresh-cw',
   'external-link',
   'arrow-up-right',
+  'arrow-right',
   'book-open',
   'command',
   // the views

@@ -22,6 +22,18 @@ import type { Budget } from '../model'
 
 const API = 'https://api.github.com'
 
+/**
+ * `fetch` as a plain function. A browser's `fetch` is the window's own: kept
+ * as a field and called as `this.fetcher(…)`, its receiver is this object
+ * instead of the window, and the browser refuses the call ("Illegal
+ * invocation"). Node does not mind, so only a tab shows it. The one given is
+ * called with no receiver, and none given is the global one looked up when
+ * called.
+ */
+export function unbound(given?: typeof fetch): typeof fetch {
+  return (input, init) => (given ?? globalThis.fetch)(input, init)
+}
+
 export class GitHubError extends Error {
   constructor(
     message: string,
@@ -84,7 +96,7 @@ export class GitHub {
   readonly counts = { full: 0, unchanged: 0, graphql: 0 }
 
   constructor(private readonly options: GitHubOptions) {
-    this.fetcher = options.fetch ?? fetch
+    this.fetcher = unbound(options.fetch)
   }
 
   private headers(extra: Record<string, string> = {}): Record<string, string> {
