@@ -486,7 +486,8 @@ export class Board {
     this.grid.addEventListener('dragenter', (event) => {
       if (this.dragging === null) return
       event.preventDefault()
-      if (event.dataTransfer !== null) event.dataTransfer.dropEffect = 'move'
+      const transfer = event.dataTransfer ?? null
+      if (transfer !== null) transfer.dropEffect = 'move'
     })
     this.grid.addEventListener('dragover', (event) => {
       if (this.dragging === null) return

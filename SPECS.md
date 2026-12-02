@@ -630,7 +630,8 @@ workflow's stripe and dot that move, a glow on a card that changed, a lift under
 dotted board; a metarepo as a tray across it, or, folded, a card with the others stacked behind.
 **The selection** stands as it is while every other card steps back to half its opacity (most of
 the way forward under the pointer); a repository folded into a metarepo has that metarepo's card
-stand for it; none selected, and nothing steps back and nothing keeps a mark. **Each colour means one thing**: `--cx-state-*` what a job is doing (with the ring's
+stand for it; a card brought into view (a search, an inbox row, j and k) lifts for a moment, in
+shadow, never a ring of colour; none selected, and nothing steps back and nothing keeps a mark. **Each colour means one thing**: `--cx-state-*` what a job is doing (with the ring's
 shape and its word, never colour alone) — running is ght's own gold-brown, #936921, set over
 chromokit's violet and lifted to #b39664 in the dark so that it reads there, and a failure is a
 filled square with rounded corners where a pass is a filled dot, rather than chromokit's struck

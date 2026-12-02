@@ -96,8 +96,9 @@ protects is the configuration file and the address bar's `#view/owner/name`.
 - **Package filters** (SPECS §5.4): PyPI, Bioconductor and bioconda beside the owners, each with its
   mark, several at once — a repository stays when it has a package on any of those lit.
 - **The selection drawn by the rest stepping back** (SPECS §10): every other card at half its
-  opacity, the selected one as it is, a folded metarepo standing for its selected member; Escape,
-  and the board is whole again with no mark left.
+  opacity, the selected one as it is, a folded metarepo standing for its selected member; a card
+  brought into view lifts for a moment instead of glowing blue; Escape, and the board is whole again
+  with no mark left.
 - **A branch's name goes to the repository at that branch** (`/tree/<branch>`), on the cards, in
   Tree and in Triage; a branch picked in a card's dropdown is drawn at once.
 - **The grip works in every order**: a drag started in another order brings your order back first.

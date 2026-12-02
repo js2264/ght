@@ -613,13 +613,16 @@ a {
   animation: card-ping 1.2s ease-out;
 }
 
+/* A card brought into view lifts for a moment: a shadow, never a ring of colour (SPECS §10). */
 @keyframes card-ping {
   0% {
-    box-shadow: 0 0 0 8px color-mix(in srgb, var(--cx-accent) 35%, transparent);
+    box-shadow: var(--cx-shadow-2);
+    transform: translateY(-3px);
   }
 
   100% {
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--cx-accent) 22%, transparent), var(--cx-shadow-2);
+    box-shadow: var(--cx-shadow-1);
+    transform: none;
   }
 }
 
@@ -992,6 +995,14 @@ a.card-chip:hover {
 
 .pull-ring {
   display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  color: inherit;
+  text-decoration: none;
+}
+
+.pull-ring:hover .check-count {
+  text-decoration: underline;
 }
 
 .pull-number {
