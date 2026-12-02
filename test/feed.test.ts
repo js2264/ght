@@ -8,7 +8,7 @@ const NOW = Date.parse('2026-12-01T16:00:00Z')
 const MINUTE = 60_000
 const iso = (minutesAgo: number): string => new Date(NOW - minutesAgo * MINUTE).toISOString().replace(/\.\d{3}Z$/, 'Z')
 const person = (login: string): Person => ({ login, name: login, avatar: null, url: `https://github.com/${login}`, bot: login.endsWith('[bot]') })
-const commit = (sha: string, who: string, minutesAgo: number, headline = `commit ${sha}`): Commit => ({ sha: sha.padEnd(40, '0'), headline, author: person(who), date: iso(minutesAgo), url: `https://github.com/js2264/ght/commit/${sha}`, checks: 'done' })
+const commit = (sha: string, who: string, minutesAgo: number, headline = `commit ${sha}`): Commit => ({ sha: sha.padEnd(40, '0'), headline, author: person(who), date: iso(minutesAgo), url: `https://github.com/js2264/ght/commit/${sha}`, checks: 'done', counts: null })
 
 function repo(extra: Partial<RepoState> = {}): RepoState {
   const state = emptyState({ key: 'js2264/ght', owner: 'js2264', name: 'ght', url: 'https://github.com/js2264/ght', description: '', private: false, fork: false, parent: null, archived: false, defaultBranch: 'main', pushedAt: iso(5), language: null, stars: 0, admin: true })
@@ -16,7 +16,7 @@ function repo(extra: Partial<RepoState> = {}): RepoState {
 }
 
 function pull(number: number, state: Pull['state'], createdAgo: number, closedAgo: number | null, head = `js/branch-${number}`, author = 'a-collaborator'): Pull {
-  return { repo: 'js2264/ght', number, title: `Pull ${number}`, url: `https://github.com/js2264/ght/pull/${number}`, author: person(author), state, closedAt: closedAgo === null ? null : iso(closedAgo), draft: false, createdAt: iso(createdAgo), updatedAt: iso(closedAgo ?? createdAgo), head, base: 'main', review: 'none', checks: 'done', mergeable: true, additions: 1, deletions: 1, comments: 0, labels: [] }
+  return { repo: 'js2264/ght', number, title: `Pull ${number}`, url: `https://github.com/js2264/ght/pull/${number}`, author: person(author), state, closedAt: closedAgo === null ? null : iso(closedAgo), draft: false, createdAt: iso(createdAgo), updatedAt: iso(closedAgo ?? createdAgo), head, base: 'main', review: 'none', checks: 'done', counts: null, headSha: '', mergeable: true, additions: 1, deletions: 1, comments: 0, labels: [] }
 }
 
 function run(id: number, name: string, sha: string, branch: string, state: Run['state'], minutesAgo: number): Run {
@@ -84,7 +84,7 @@ describe('the activity feed', () => {
     const state = repo({
       pulls: [pull(20, 'open', 30, null)],
       closed: [pull(19, 'closed', 2000, 90)],
-      info: { homepage: null, topics: [], licence: null, languages: [], watchers: 0, forks: 0, issues: 0, commits: null, createdAt: iso(99999), size: 0, release: { tag: 'v0.4.0', name: '', publishedAt: iso(120), url: 'https://github.com/js2264/ght/releases/tag/v0.4.0', prerelease: false }, releases: 4, tags: 4, packages: [], pushedAt: iso(5) },
+      info: { mergeMethods: ['squash'], homepage: null, topics: [], licence: null, languages: [], watchers: 0, forks: 0, issues: 0, commits: null, createdAt: iso(99999), size: 0, release: { tag: 'v0.4.0', name: '', publishedAt: iso(120), url: 'https://github.com/js2264/ght/releases/tag/v0.4.0', prerelease: false, draft: false }, releases: 4, tags: 4, packages: [], pushedAt: iso(5) },
       packages: [{ registry: 'pypi', name: 'ght', url: 'https://pypi.org/project/ght/', version: '0.4.0', publishedAt: iso(100), downloads: null, devel: null, build: null, rank: null, years: null, requires: null, problem: null, checkedAt: iso(1) }],
     })
     const feed = feedOf({ repos: [state], layout: DEFAULT_LAYOUT }, NOW)
@@ -110,7 +110,7 @@ describe('the activity feed', () => {
       const snapshot = new DemoEngine({ still: true }).snapshot()
       const feed = feedOf(snapshot, NOW)
       expect(feed.length).toBeGreaterThan(20)
-      expect(new Set(feed.map((item) => item.kind))).toEqual(new Set(['push', 'opened', 'merged', 'closed', 'checks', 'release', 'package']))
+      expect(new Set(feed.map((item) => item.kind))).toEqual(new Set(['push', 'opened', 'merged', 'closed', 'checks', 'release', 'package', 'issue-opened', 'issue-closed']))
       expect(new Set(feed.map((item) => item.id)).size).toBe(feed.length)
       for (const item of feed) expect(snapshot.repos.some((state) => state.repo.key === item.repo)).toBe(true)
       expect(feed.some((item) => item.branch === 'gh-pages' || item.branch?.startsWith('dependabot/') === true)).toBe(false)

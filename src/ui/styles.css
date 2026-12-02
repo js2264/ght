@@ -15,6 +15,42 @@
  * stripe and dot move.
  */
 
+/*
+ * What is running is ght's gold-brown, #936921, rather than chromokit's
+ * violet: still the one token for it, set here over chromokit's. In the dark
+ * it is lifted towards white (#b39664), the same hue at a contrast text can
+ * be read at (6.2:1, where #936921 has 3.6:1). The selectors are chromokit's
+ * own, so they win by coming after.
+ */
+:root,
+:root[data-theme='light'] {
+  --cx-state-running: #936921;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']):not([data-bs-theme='light']) {
+    --cx-state-running: #b39664;
+  }
+}
+
+:root[data-theme='dark'] {
+  --cx-state-running: #b39664;
+}
+
+/*
+ * A failure is a filled square with rounded corners, in the failure's colour,
+ * rather than chromokit's struck circle: beside a pass's filled dot, the
+ * shape says which as much as the colour does.
+ */
+.cx-ring[data-state='failed'] {
+  border-radius: 3px;
+  background: var(--cx-state);
+}
+
+.cx-ring[data-state='failed']::after {
+  content: none;
+}
+
 * {
   box-sizing: border-box;
 }
@@ -118,11 +154,15 @@ a {
 .btn:focus-visible,
 .view-tab:focus-visible,
 .drawer-row:focus-visible,
-.panel-tab:focus-visible,
-.repo-card:focus-visible,
-.meta-frame:focus-visible {
+.panel-tab:focus-visible {
   outline: 2px solid var(--cx-accent);
   outline-offset: 2px;
+}
+
+/* A card takes the keyboard only by being selected, which the board draws itself (below). */
+.repo-card:focus,
+.meta-frame:focus {
+  outline: none;
 }
 
 .btn:disabled {
@@ -397,6 +437,14 @@ a {
   gap: 0.35rem;
 }
 
+/* A view's own toggles stand apart, as the controls around them do; only a segmented group is joined. */
+.view-group {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
 .view-sep {
   width: 1px;
   height: 1.3rem;
@@ -513,9 +561,38 @@ a {
   transform: translateY(-1px);
 }
 
-.repo-card.is-selected {
-  border-color: var(--cx-accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cx-accent) 22%, transparent), var(--cx-shadow-2);
+/*
+ * The selection (SPECS §10): every other card steps back to half its
+ * opacity, and the selected one stands as it is. A frame holding the selected
+ * card stands whole, its other members step back; a frame stepped back, or
+ * selected whole, speaks for its members. None selected, and nothing steps back.
+ */
+.board.has-selection .repo-card:not(.is-selected),
+.board.has-selection .meta-frame:not(.is-selected) {
+  opacity: 0.5;
+  transition: opacity 160ms ease-out;
+}
+
+.board.has-selection .meta-frame:has(.repo-card.is-selected) {
+  opacity: 1;
+}
+
+.board.has-selection .meta-frame:not(:has(.repo-card.is-selected)) .repo-card {
+  opacity: 1;
+}
+
+/* Under the pointer, a card stepped back comes most of the way forward to be read. */
+.board.has-selection .repo-card:not(.is-selected):hover,
+.board.has-selection .meta-frame:not(.is-selected):not(:has(.repo-card.is-selected)):hover {
+  opacity: 0.85;
+}
+
+.board.has-selection .repo-card.is-selected {
+  box-shadow: var(--cx-shadow-2);
+}
+
+.board.has-selection .repo-card.holds-selection {
+  opacity: 1;
 }
 
 .repo-card.is-updated {
@@ -536,13 +613,16 @@ a {
   animation: card-ping 1.2s ease-out;
 }
 
+/* A card brought into view lifts for a moment: a shadow, never a ring of colour (SPECS §10). */
 @keyframes card-ping {
   0% {
-    box-shadow: 0 0 0 8px color-mix(in srgb, var(--cx-accent) 35%, transparent);
+    box-shadow: var(--cx-shadow-2);
+    transform: translateY(-3px);
   }
 
   100% {
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--cx-accent) 22%, transparent), var(--cx-shadow-2);
+    box-shadow: var(--cx-shadow-1);
+    transform: none;
   }
 }
 
@@ -915,6 +995,14 @@ a.card-chip:hover {
 
 .pull-ring {
   display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  color: inherit;
+  text-decoration: none;
+}
+
+.pull-ring:hover .check-count {
+  text-decoration: underline;
 }
 
 .pull-number {
@@ -1135,15 +1223,22 @@ a.card-chip:hover {
   white-space: nowrap;
 }
 
+/*
+ * The workflows of a card share their columns, so every strip of runs ends
+ * where the others do, whatever its time says ("24 h ago", "1 d ago").
+ */
 .flow-list {
-  gap: 0.05rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  column-gap: 0.6rem;
+  row-gap: 0.05rem;
 }
 
 .flow-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   align-items: center;
-  gap: 0.6rem;
   margin: 0 -0.3rem;
   padding: 0.2rem 0.3rem;
   border-radius: 5px;
@@ -1164,7 +1259,13 @@ a.card-chip:hover {
 .flow-strip {
   display: inline-flex;
   align-items: center;
+  justify-self: end;
   gap: 3px;
+}
+
+.flow-row > .row-time,
+.flow-row > .card-sub {
+  justify-self: end;
 }
 
 .flow-ring {
@@ -1893,6 +1994,155 @@ a.card-chip:hover {
   margin-top: 0.5rem;
 }
 
+/* ---- issues and releases (SPECS §5.6, §5.7) ------------------------------------ */
+
+.issue-mark {
+  display: inline-flex;
+  color: var(--cx-text-faint);
+}
+
+/* Open is what can be acted on; closed says its word beside its mark. */
+.issue-mark.is-open {
+  color: var(--cx-accent);
+}
+
+.fact.assignee {
+  max-width: 9rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.release-latest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.3rem 0.5rem;
+  min-width: 0;
+}
+
+.release-mark {
+  align-self: center;
+  color: var(--cx-text-dim);
+}
+
+.release-tag {
+  color: var(--cx-text);
+  font-family: var(--cx-mono);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.release-tag:hover {
+  color: var(--cx-accent);
+  text-decoration: underline;
+}
+
+.release-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--cx-text-dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.release-latest .row-time {
+  margin-left: auto;
+}
+
+.release-since,
+.release-draft {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0.35rem 0 0;
+  color: var(--cx-text-dim);
+  font-size: var(--cx-step--1);
+}
+
+.release-since.has-commits {
+  color: var(--cx-text);
+}
+
+.release-packages {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0.55rem 0 0;
+  padding: 0.45rem 0 0;
+  border-top: 1px dashed var(--cx-border);
+  list-style: none;
+}
+
+.release-package {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  font-size: var(--cx-step--1);
+}
+
+.release-registry {
+  min-width: 6.5rem;
+  color: var(--cx-text-dim);
+}
+
+.release-version {
+  font-family: var(--cx-mono);
+  text-decoration: none;
+}
+
+.release-version:hover {
+  color: var(--cx-accent);
+  text-decoration: underline;
+}
+
+.release-devel {
+  color: var(--cx-text-dim);
+  font-family: var(--cx-mono);
+  font-size: var(--cx-step--2);
+}
+
+/* A registry behind GitHub's latest release: the warning's colour, and its word. */
+.release-behind {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  color: var(--cx-warn);
+  font-size: var(--cx-step--2);
+}
+
+.release-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.release-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  font-size: var(--cx-step--1);
+}
+
+.release-row .row-time {
+  margin-left: auto;
+}
+
+/* The registries a view is narrowed to: several can be lit at once (SPECS §5.4). */
+.registry-switch button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.registry-mark {
+  flex: 0 0 auto;
+}
+
 /* ---- the inbox, the activity feed, the webhooks (SPECS §6.3) --------------- */
 
 .status-where {
@@ -2556,17 +2806,6 @@ a.feed-who:hover {
   cursor: grabbing;
 }
 
-/* Another order than yours is showing: the grip says so and moves nothing. */
-.card-grip.is-off {
-  color: var(--cx-border-strong);
-  cursor: not-allowed;
-}
-
-.card-grip.is-off:hover {
-  background: none;
-  color: var(--cx-border-strong);
-}
-
 .is-drag-source {
   opacity: 0.4;
 }
@@ -2653,10 +2892,6 @@ a.feed-who:hover {
   border-color: color-mix(in srgb, var(--cx-state-failed) 45%, var(--cx-border-strong));
 }
 
-.meta-frame.is-selected {
-  border-color: var(--cx-accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cx-accent) 22%, transparent);
-}
 
 .meta-frame.is-pinged {
   animation: card-ping 1.2s ease-out;
@@ -2747,9 +2982,6 @@ a.feed-who:hover {
   box-shadow: 4px 4px 0 -1px var(--cx-bg-raised), 4px 4px 0 0 var(--cx-border-strong), 8px 8px 0 -1px var(--cx-bg-raised), 8px 8px 0 0 var(--cx-border), var(--cx-shadow-2);
 }
 
-.repo-card.meta-card.is-selected {
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cx-accent) 22%, transparent), 4px 4px 0 -1px var(--cx-bg-raised), 4px 4px 0 0 var(--cx-border-strong), var(--cx-shadow-2);
-}
 
 .meta-members {
   display: flex;
@@ -3122,6 +3354,297 @@ a.feed-who:hover {
 .btn-primary:hover:not(:disabled) {
   background: color-mix(in srgb, var(--cx-accent) 85%, var(--cx-text));
   color: var(--cx-on-accent);
+}
+
+/* ---- a commit's checks: how many are fine, and each under the pointer (SPECS §5.1) ---- */
+
+.checks-mark {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 0.25rem;
+}
+
+.checks-mark[data-checks-sha] {
+  cursor: help;
+}
+
+.check-count {
+  color: var(--cx-text-dim);
+  font-family: var(--cx-mono);
+  font-size: var(--cx-step--2);
+  font-variant-numeric: tabular-nums;
+}
+
+.check-count.is-failed {
+  color: var(--cx-state-failed);
+  font-weight: 600;
+}
+
+.checks-card {
+  position: fixed;
+  z-index: 80;
+  width: min(21rem, calc(100vw - 1rem));
+  max-height: min(60vh, 22rem);
+  overflow-y: auto;
+  padding: 0.55rem 0.6rem;
+  border: 1px solid var(--cx-border-strong);
+  border-radius: var(--cx-radius);
+  background: var(--cx-bg-raised);
+  box-shadow: var(--cx-shadow-up);
+  color: var(--cx-text);
+  font-size: var(--cx-step--1);
+}
+
+.checks-card[hidden] {
+  display: none;
+}
+
+.checks-card-head,
+.checks-card-note {
+  margin: 0 0 0.35rem;
+  color: var(--cx-text-dim);
+  font-size: var(--cx-step--2);
+}
+
+.checks-card-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.checks-card-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.1rem 0.45rem;
+}
+
+.checks-card-name {
+  overflow: hidden;
+  color: var(--cx-text);
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+a.checks-card-name:hover {
+  color: var(--cx-accent);
+  text-decoration: underline;
+}
+
+.checks-card-flow {
+  grid-column: 2;
+  grid-row: 2;
+  overflow: hidden;
+  color: var(--cx-text-faint);
+  font-size: var(--cx-step--2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.checks-card-word {
+  grid-column: 3;
+  grid-row: 1;
+  color: var(--cx-text-dim);
+  font-size: var(--cx-step--2);
+}
+
+/* An action that undoes something, or goes ahead despite a caution: the danger's colour, outlined. */
+.btn-danger {
+  border-color: var(--cx-danger);
+  background: var(--cx-danger-soft);
+  color: var(--cx-danger);
+  font-weight: 600;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--cx-danger) 18%, var(--cx-bg-raised));
+}
+
+/* ---- the actions (SPECS §3.8) ------------------------------------------------ */
+
+/*
+ * A row's actions: small, over the row's right edge, shown while the row is
+ * under the pointer or has the keyboard. Out of the row's flow, so a row is
+ * as tall with them as without, and nothing moves when they show.
+ */
+.pull-row,
+.flow-row,
+.run-row,
+.going-row,
+.sheet-row {
+  position: relative;
+}
+
+.row-acts {
+  position: absolute;
+  top: 50%;
+  right: 0.3rem;
+  display: inline-flex;
+  gap: 0.15rem;
+  opacity: 0;
+  transform: translateY(-50%);
+  transition: opacity 120ms;
+  pointer-events: none;
+}
+
+li:hover > .row-acts,
+li:focus-within > .row-acts {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.row-act {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 1.45rem;
+  height: 1.45rem;
+  padding: 0;
+  border: 1px solid var(--cx-border);
+  border-radius: 5px;
+  background: var(--cx-bg-raised);
+  color: var(--cx-text-dim);
+  box-shadow: var(--cx-shadow-1);
+  cursor: pointer;
+  transition: background 120ms, color 120ms;
+}
+
+.row-act:hover,
+.row-act:focus-visible {
+  border-color: var(--cx-accent);
+  color: var(--cx-accent);
+  outline: none;
+}
+
+/* Armed: one more click marks it; the word says so beside the mark. */
+.row-act.is-armed {
+  width: auto;
+  padding: 0 0.4rem;
+  gap: 0.25rem;
+  border-color: var(--cx-accent);
+  background: var(--cx-accent);
+  color: var(--cx-on-accent);
+}
+
+/* An armed button keeps its row's actions in sight until it is pressed again or lets go. */
+.row-acts:has(.is-armed) {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.row-act.is-armed::after {
+  font-size: var(--cx-step--2);
+  content: 'mark read?';
+}
+
+.sheet-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: var(--cx-step--2);
+}
+
+.modal-confirm {
+  width: min(34rem, calc(100vw - 2rem));
+}
+
+.confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+
+.confirm-lead {
+  margin: 0;
+  line-height: 1.5;
+}
+
+.confirm-fields,
+.confirm-methods {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.confirm-checks,
+.confirm-caution {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.confirm-caution {
+  display: flex;
+  margin-top: 0.4rem;
+  color: var(--cx-warn);
+}
+
+.confirm-note {
+  min-height: 1.2em;
+  margin: 0;
+  color: var(--cx-text-dim);
+  font-size: var(--cx-step--1);
+}
+
+.confirm-note.is-problem {
+  color: var(--cx-danger);
+}
+
+.confirm-required {
+  color: var(--cx-text-dim);
+  font-weight: 400;
+}
+
+/* What an action did, for a moment, over the foot of the window. */
+.toasts {
+  position: fixed;
+  right: 1rem;
+  bottom: 2.6rem;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.4rem;
+  pointer-events: none;
+}
+
+.toast {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  max-width: min(28rem, calc(100vw - 2rem));
+  padding: 0.5rem 0.4rem 0.5rem 0.75rem;
+  border: 1px solid var(--cx-border-strong);
+  border-radius: var(--cx-radius);
+  background: var(--cx-bg-raised);
+  box-shadow: var(--cx-shadow-up);
+  color: var(--cx-text);
+  font-size: var(--cx-step--1);
+  pointer-events: auto;
+  animation: ticker-in 220ms ease-out;
+}
+
+.toast.is-done .toast-mark {
+  color: var(--cx-ok);
+}
+
+.toast.is-refused {
+  border-color: var(--cx-danger);
+}
+
+.toast.is-refused .toast-mark {
+  color: var(--cx-danger);
+}
+
+.toast-close {
+  width: 1.5rem;
+  height: 1.5rem;
 }
 
 /* ---- 3: the history graph (SPECS §6.2) ------------------------------------

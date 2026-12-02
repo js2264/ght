@@ -11,7 +11,7 @@ import { GitHubEngine, parseRepoKey, type Config } from '../src/engine/sync'
  */
 function fakeGitHub() {
   const etags = new Map<string, number>()
-  const counts = { rest: 0, unchanged: 0, graphql: 0, info: 0, registry: 0, inbox: 0, pullsPolls: 0, pullsQueries: 0 }
+  const counts = { rest: 0, unchanged: 0, graphql: 0, info: 0, registry: 0, inbox: 0, pullsPolls: 0, pullsQueries: 0, unreleased: 0 }
   let pushedAt = '2026-12-01T10:00:00Z'
   let graphqlFails = false
   let inboxRefused = false
@@ -35,6 +35,11 @@ function fakeGitHub() {
   const body = (path: string): unknown => {
     if (path === '/user') return { login: 'js2264', type: 'User' }
     if (path.startsWith('/notifications')) return threads
+    const chromokit = path.startsWith('/repos/js2264/chromokit/')
+    const user = { login: 'a-user', html_url: 'https://github.com/a-user', type: 'User' }
+    if (path.includes('/issues?state=open')) return chromokit ? [{ number: 3, title: 'Crash on empty input', state: 'open', user, labels: [{ name: 'bug', color: 'd73a4a' }], assignees: [], comments: 2, created_at: '2026-11-30T10:00:00Z', updated_at: '2026-12-01T09:00:00Z' }, { number: 4, title: 'A pull request', state: 'open', user, pull_request: { url: 'u' } }] : []
+    if (path.includes('/issues?state=closed')) return chromokit ? [{ number: 2, title: 'Old idea', state: 'closed', state_reason: 'not_planned', user, labels: [], assignees: [], comments: 0, created_at: '2026-11-01T10:00:00Z', updated_at: '2026-11-29T10:00:00Z', closed_at: '2026-11-29T10:00:00Z' }] : []
+    if (path.includes('/releases?')) return chromokit ? [{ tag_name: 'v0.2.0', name: '', published_at: '2026-11-20T10:00:00Z', html_url: 'https://github.com/js2264/chromokit/releases/tag/v0.2.0', prerelease: false, draft: false }, { tag_name: 'v0.3.0', name: 'Next', published_at: null, created_at: '2026-12-01T08:00:00Z', html_url: 'https://github.com/js2264/chromokit/releases/tag/untagged-1', prerelease: false, draft: true }] : []
     if (path.startsWith('/user/repos')) return [repo('chromokit'), repo('ght')]
     if (path.startsWith('/users/koszullab')) return { login: 'koszullab', type: 'Organization' }
     if (path.startsWith('/orgs/koszullab/repos')) return [{ ...repo('metaTOR'), owner: { login: 'koszullab' } }]
@@ -62,6 +67,10 @@ function fakeGitHub() {
         counts.info += 1
         const name = String(JSON.parse(String(init?.body)).variables?.name)
         return new Response(JSON.stringify({ data: { repository: { licenseInfo: { spdxId: 'MIT', name: 'MIT License' }, releases: { totalCount: 0, nodes: [] }, pyproject: name === 'chromokit' ? { text: '[project]\nname = "chromokit"\n' } : null } } }), { headers: { ...rate, 'x-ratelimit-resource': 'graphql' } })
+      }
+      if (query.includes('query Unreleased')) {
+        counts.unreleased += 1
+        return new Response(JSON.stringify({ data: { repository: { ref: { compare: { aheadBy: 3 } } } } }), { headers: { ...rate, 'x-ratelimit-resource': 'graphql' } })
       }
       if (!query.includes('Refs')) counts.pullsQueries += 1
       const data = query.includes('Refs')
@@ -306,6 +315,38 @@ describe('what the engine reads beyond the activity', () => {
     engine.focus('js2264/chromokit')
     await vi.advanceTimersByTimeAsync(500)
     expect(engine.snapshot().graph).toMatchObject({ state: 'unavailable', message: 'git is not installed.' })
+    engine.stop()
+  })
+})
+
+describe('issues and releases', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-01T12:00:00Z'))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('reads the issues and the releases, and counts the commits since the latest release only when one moved', async () => {
+    const github = fakeGitHub()
+    const engine = new GitHubEngine({ token: 't', config: config({ exclude: ['js2264/ght'] }), fetch: github.fetcher })
+    engine.start()
+    await settle(engine, () => engine.snapshot().repos[0]?.unreleased !== null && engine.snapshot().repos[0]?.loaded.issues === true && engine.snapshot().repos[0]?.loaded.branches === true, 60)
+    await vi.advanceTimersByTimeAsync(2000)
+    const state = engine.snapshot().repos[0]!
+    // The pull request GitHub lists among the issues is left out.
+    expect(state.issues.map((issue) => [issue.number, issue.url])).toEqual([[3, 'https://github.com/js2264/chromokit/issues/3']])
+    expect(state.closedIssues.map((issue) => [issue.number, issue.reason])).toEqual([[2, 'not_planned']])
+    // A draft is dated by its creation, and is never the release compared with.
+    expect(state.releases.map((release) => [release.tag, release.draft])).toEqual([['v0.3.0', true], ['v0.2.0', false]])
+    expect(state.unreleased).toEqual({ tag: 'v0.2.0', commits: 3, url: 'https://github.com/js2264/chromokit/compare/v0.2.0...main' })
+    const asked = github.counts.unreleased
+    expect(asked).toBeGreaterThanOrEqual(1)
+    // Asked again, nothing moved: no comparison is sent.
+    engine.refresh('js2264/chromokit')
+    await vi.advanceTimersByTimeAsync(3000)
+    expect(github.counts.unreleased).toBe(asked)
     engine.stop()
   })
 })

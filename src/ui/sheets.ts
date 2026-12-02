@@ -18,6 +18,7 @@ import { STATE_WORDS } from '../engine/states'
 import { el, link, type Child } from './dom'
 import { icon, type IconName } from './icons'
 import { ring } from './marks'
+import { actButton } from './board/cards'
 import { REGISTRY_NAMES } from './repository'
 import { timeAgo } from './time'
 
@@ -89,6 +90,7 @@ export function noticeRow(notice: Notice, tracked: Set<string>): HTMLElement {
       ),
     ),
     timeAgo(notice.updatedAt, 'sheet-time'),
+    el('span', { class: 'row-acts' }, actButton('mark-read', 'check', 'Mark read (click twice)', { thread: notice.id })),
   )
 }
 
@@ -100,7 +102,12 @@ export function inboxSheet(snapshot: Snapshot, tracked: Set<string>): Child[] {
   const lead = !inbox.loaded ? 'reading…' : notices.length === 0 ? 'nothing unread' : `${notices.length}${inbox.more ? '+' : ''} unread${reviews > 0 ? `, ${reviews} asking for your review` : ''}`
   const demo = snapshot.status.source === 'demo'
   return [
-    head('Inbox', lead, link('https://github.com/notifications', { class: 'sheet-out', text: 'on GitHub', title: 'Your inbox on GitHub' })),
+    head(
+      'Inbox',
+      lead,
+      notices.length === 0 ? null : el('button', { class: 'btn sheet-all', type: 'button', title: 'Mark every notification read…', dataset: { act: 'mark-all-read' } }, icon('check-check', { size: 13 }), 'mark all read'),
+      link('https://github.com/notifications', { class: 'sheet-out', text: 'on GitHub', title: 'Your inbox on GitHub' }),
+    ),
     inbox.problem === null ? null : el('p', { class: 'sheet-note is-problem', text: inbox.problem }),
     demo ? el('p', { class: 'sheet-note', text: 'Sample notifications, made up on the demo’s repositories.' }) : null,
     !inbox.loaded
@@ -121,6 +128,8 @@ const FEED_MARKS: Record<Exclude<FeedItem['kind'], 'checks'>, { icon: IconName; 
   closed: { icon: 'git-pull-request-closed', word: 'closed' },
   release: { icon: 'tag', word: 'release' },
   package: { icon: 'package', word: 'published' },
+  'issue-opened': { icon: 'circle-dot', word: 'issue opened' },
+  'issue-closed': { icon: 'circle-check', word: 'issue closed' },
 }
 
 const commits = (count: number): string => (count === 1 ? 'a commit' : `${count} commits`)
@@ -140,6 +149,10 @@ export function feedShort(item: FeedItem): string {
       return `${item.title} released`
     case 'package':
       return `${item.title} on ${item.registry === null ? 'a registry' : REGISTRY_NAMES[item.registry]}`
+    case 'issue-opened':
+      return `issue #${item.number ?? '?'} opened`
+    case 'issue-closed':
+      return `issue #${item.number ?? '?'} closed`
   }
 }
 
@@ -169,6 +182,10 @@ function sentence(item: FeedItem): Child[] {
       return ['released']
     case 'package':
       return [`on ${item.registry === null ? 'a registry' : REGISTRY_NAMES[item.registry]}`]
+    case 'issue-opened':
+      return [who(item), ` opened issue #${item.number ?? '?'}`]
+    case 'issue-closed':
+      return [`issue #${item.number ?? '?'} closed`, item.detail === 'not_planned' ? ', not planned' : item.detail === 'duplicate' ? ', a duplicate' : '']
   }
 }
 

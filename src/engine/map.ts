@@ -8,7 +8,7 @@
  * that says less, never a card that throws.
  */
 
-import type { Branch, Commit, Label, Notice, NoticeKind, NoticeReason, Person, Pull, Release, Repo, RepoInfo, ReviewState, Run, Workflow } from '../model'
+import type { Branch, CheckCounts, CheckItem, Commit, Issue, Label, Notice, NoticeKind, NoticeReason, Person, Pull, Release, Repo, RepoInfo, ReviewState, Run, Unreleased, Workflow } from '../model'
 import { NOBODY, REPO_KEY, repoKey } from '../model'
 import { detectPackages } from './packages'
 import { rollupState, runState } from './states'
@@ -97,6 +97,23 @@ export function restRepo(value: unknown): Repo | null {
  * The repository's own fields come too, because the REST list has no
  * `parent` for a fork.
  */
+/**
+ * What a rollup says of its checks one by one, counted by state: enough for
+ * *3/4* beside a ring, at the cost of one context each. The checks
+ * themselves are read only when a ring is pointed at ({@link CHECKS_QUERY}).
+ */
+const ROLLUP_COUNTS = 'contexts(first: 1) { totalCount checkRunCountsByState { state count } statusContextCountsByState { state count } }'
+
+/** The fine ones — passed, skipped, neutral, as GitHub's summary counts them — of all of a rollup's checks; `null` without a rollup. */
+export function rollupCounts(rollup: unknown): CheckCounts | null {
+  const contexts = obj(obj(rollup)['contexts'])
+  if (typeof contexts['totalCount'] !== 'number') return null
+  const total = int(contexts['totalCount'])
+  const count = (list: unknown, states: string[]): number => (Array.isArray(list) ? list.map(obj).filter((each) => states.includes(str(each['state']))).reduce((sum, each) => sum + int(each['count']), 0) : 0)
+  const ok = count(contexts['checkRunCountsByState'], ['SUCCESS', 'NEUTRAL', 'SKIPPED']) + count(contexts['statusContextCountsByState'], ['SUCCESS'])
+  return { ok: Math.min(ok, total), total }
+}
+
 export const REFS_QUERY = /* GraphQL */ `
   fragment BranchFields on Ref {
     name
@@ -112,7 +129,7 @@ export const REFS_QUERY = /* GraphQL */ `
             committedDate
             url
             author { name user { login avatarUrl url } }
-            statusCheckRollup { state }
+            statusCheckRollup { state ${ROLLUP_COUNTS} }
           }
         }
       }
@@ -157,6 +174,7 @@ export function graphBranches(data: unknown, defaultBranch: string): { branches:
         date: str(commit['committedDate']),
         url: str(commit['url']),
         checks: rollupState(str(obj(commit['statusCheckRollup'])['state']) || null),
+        counts: rollupCounts(commit['statusCheckRollup']),
       }
     })
     const isDefault = name === defaultBranch
@@ -187,7 +205,8 @@ export const PULLS_QUERY = /* GraphQL */ `
     author { __typename login avatarUrl url }
     comments { totalCount }
     labels(first: 6) { nodes { name color } }
-    commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+    headRefOid
+    commits(last: 1) { nodes { commit { statusCheckRollup { state ${ROLLUP_COUNTS} } } } }
   }
 
   query Pulls($owner: String!, $name: String!) {
@@ -244,6 +263,8 @@ function graphPull(value: unknown, key: string): Pull {
     base: str(pull['baseRefName']),
     review: review(str(pull['reviewDecision']), draft),
     checks: rollupState(str(obj(obj(last['commit'])['statusCheckRollup'])['state']) || null),
+    counts: rollupCounts(obj(last['commit'])['statusCheckRollup']),
+    headSha: /^[0-9a-f]{40,64}$/.test(str(pull['headRefOid'])) ? str(pull['headRefOid']) : '',
     mergeable: pull['mergeable'] === 'CONFLICTING' ? false : pull['mergeable'] === 'MERGEABLE' ? true : null,
     additions: int(pull['additions']),
     deletions: int(pull['deletions']),
@@ -273,6 +294,8 @@ export function searchPull(value: unknown): Pull | null {
     base: '',
     review: 'none',
     checks: 'never',
+    counts: null,
+    headSha: '',
     mergeable: null,
     additions: 0,
     deletions: 0,
@@ -346,6 +369,9 @@ export const INFO_QUERY = /* GraphQL */ `
       homepageUrl
       createdAt
       diskUsage
+      mergeCommitAllowed
+      squashMergeAllowed
+      rebaseMergeAllowed
       forkCount
       licenseInfo { spdxId name }
       repositoryTopics(first: 20) { nodes { topic { name } } }
@@ -386,9 +412,13 @@ export function graphInfo(data: unknown, repo: Repo): RepoInfo {
   const release: Release | null =
     latest === undefined
       ? null
-      : { tag: str(latest['tagName']), name: str(latest['name']) || str(latest['tagName']), publishedAt: str(latest['publishedAt']), url: str(latest['url']), prerelease: latest['isPrerelease'] === true }
+      : { tag: str(latest['tagName']), name: str(latest['name']) || str(latest['tagName']), publishedAt: str(latest['publishedAt']), url: str(latest['url']), prerelease: latest['isPrerelease'] === true, draft: false }
   const history = obj(obj(obj(node['defaultBranchRef'])['target'])['history'])
+  // As GitHub's merge button orders them; a repository that said nothing allows a merge commit.
+  const allowed = { merge: 'mergeCommitAllowed', squash: 'squashMergeAllowed', rebase: 'rebaseMergeAllowed' } as const
+  const methods = (['merge', 'squash', 'rebase'] as const).filter((method) => node[allowed[method]] === true)
   return {
+    mergeMethods: methods.length === 0 ? ['merge'] : methods,
     homepage: str(node['homepageUrl']) || null,
     topics: list(obj(node['repositoryTopics'])['nodes'])
       .map((item) => str(obj(obj(item)['topic'])['name']))
@@ -503,4 +533,132 @@ export function restNotices(value: unknown): Notice[] {
     .map(restNotice)
     .filter((notice): notice is Notice => notice !== null)
     .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0))
+}
+
+// ---- issues and releases (SPECS §5.6, §5.7) ------------------------------------------
+
+function restLabels(value: unknown): Label[] {
+  return list(value)
+    .map(obj)
+    .map((label) => ({ name: str(label['name']), color: /^[0-9a-f]{6}$/i.test(str(label['color'])) ? str(label['color']) : '888888' }))
+    .filter((label) => label.name !== '')
+}
+
+/** An issue from REST, or `null` for a pull request: GitHub lists both as issues. */
+export function restIssue(value: unknown, key: string): Issue | null {
+  const issue = obj(value)
+  if (issue['pull_request'] !== undefined && issue['pull_request'] !== null) return null
+  const number = int(issue['number'], -1)
+  if (number < 1) return null
+  const reason = str(issue['state_reason'])
+  const closed = str(issue['state']) === 'closed'
+  return {
+    repo: key,
+    number,
+    title: str(issue['title']).trim() || 'untitled',
+    url: `https://github.com/${key}/issues/${number}`,
+    author: restPerson(issue['user']),
+    state: closed ? 'closed' : 'open',
+    reason: !closed ? null : reason === 'not_planned' ? 'not_planned' : reason === 'duplicate' ? 'duplicate' : 'completed',
+    createdAt: str(issue['created_at']),
+    updatedAt: str(issue['updated_at']),
+    closedAt: closed ? str(issue['closed_at']) || null : null,
+    comments: int(issue['comments']),
+    labels: restLabels(issue['labels']),
+    assignees: list(issue['assignees']).map(restPerson).filter((person) => person.login !== null),
+  }
+}
+
+/** `/repos/{o}/{r}/issues`, the pull requests left out. */
+export function restIssues(value: unknown, key: string): Issue[] {
+  return list(value)
+    .map((item) => restIssue(item, key))
+    .filter((issue): issue is Issue => issue !== null)
+}
+
+/** `/repos/{o}/{r}/releases`, newest first: a draft has no publication date, and is dated by its creation. */
+export function restReleases(value: unknown, repoUrl: string): Release[] {
+  return list(value)
+    .map(obj)
+    .map((release): Release => {
+      const tag = str(release['tag_name'])
+      const url = str(release['html_url'])
+      return {
+        tag,
+        name: str(release['name']).trim() || tag,
+        publishedAt: str(release['published_at']) || str(release['created_at']),
+        url: url.startsWith('https://github.com/') ? url : `${repoUrl}/releases`,
+        prerelease: release['prerelease'] === true,
+        draft: release['draft'] === true,
+      }
+    })
+    .filter((release) => release.tag !== '')
+    .sort((a, b) => (a.publishedAt < b.publishedAt ? 1 : a.publishedAt > b.publishedAt ? -1 : 0))
+}
+
+/**
+ * What the default branch holds since a tag: the tag's ref compared, as the
+ * base, with the default branch as the head, so `aheadBy` is the commits the
+ * branch has that the release has not. Sent only when the release or the
+ * branch moved.
+ */
+export const UNRELEASED_QUERY = /* GraphQL */ `
+  query Unreleased($owner: String!, $name: String!, $tag: String!, $head: String!) {
+    repository(owner: $owner, name: $name) {
+      ref(qualifiedName: $tag) {
+        compare(headRef: $head) { aheadBy }
+      }
+    }
+  }
+`
+
+export function graphUnreleased(data: unknown, repoUrl: string, tag: string, head: string): Unreleased | null {
+  const compare = obj(obj(obj(obj(data)['repository'])['ref'])['compare'])
+  const ahead = compare['aheadBy']
+  if (typeof ahead !== 'number' || !Number.isFinite(ahead)) return null
+  const path = (ref: string): string => encodeURIComponent(ref).replace(/%2F/gi, '/')
+  return { tag, commits: ahead, url: `${repoUrl}/compare/${path(tag)}...${path(head)}` }
+}
+
+// ---- a commit's checks, one by one (SPECS §5.1) --------------------------------------
+
+/** A commit's checks, read when its ring is pointed at: a workflow's jobs and other services' statuses. */
+export const CHECKS_QUERY = /* GraphQL */ `
+  query CommitChecks($owner: String!, $name: String!, $oid: GitObjectID!) {
+    repository(owner: $owner, name: $name) {
+      object(oid: $oid) {
+        ... on Commit {
+          statusCheckRollup {
+            contexts(first: 60) {
+              nodes {
+                __typename
+                ... on CheckRun { name status conclusion detailsUrl checkSuite { workflowRun { workflow { name } } } }
+                ... on StatusContext { context state targetUrl }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+`
+
+const safeUrl = (value: unknown): string | null => (typeof value === 'string' && value.startsWith('https://') ? value : null)
+
+export function graphChecks(data: unknown): CheckItem[] {
+  const nodes = list(obj(obj(obj(obj(obj(data)['repository'])['object'])['statusCheckRollup'])['contexts'])['nodes']).map(obj)
+  return nodes
+    .map((node): CheckItem | null => {
+      if (node['__typename'] === 'CheckRun') {
+        return {
+          name: str(node['name']) || 'check',
+          workflow: str(obj(obj(obj(node['checkSuite'])['workflowRun'])['workflow'])['name']) || null,
+          state: runState(str(node['status']).toLowerCase(), str(node['conclusion']).toLowerCase() || null),
+          url: safeUrl(node['detailsUrl']),
+        }
+      }
+      if (node['__typename'] === 'StatusContext') return { name: str(node['context']) || 'status', workflow: null, state: rollupState(str(node['state']) || null), url: safeUrl(node['targetUrl']) }
+      return null
+    })
+    .filter((item): item is CheckItem => item !== null)
 }

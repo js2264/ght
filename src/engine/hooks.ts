@@ -24,6 +24,7 @@ import { REPO_KEY } from '../model'
  */
 export const HOOK_EVENTS = [
   'push',
+  'issues',
   'create',
   'delete',
   'pull_request',
@@ -58,7 +59,7 @@ export interface Forwarder {
 }
 
 /** The parts of a repository a delivery says to read again (src/engine/schedule.ts `Part`, and its info). */
-export type HookPart = 'branches' | 'pulls' | 'runs' | 'jobs' | 'info'
+export type HookPart = 'branches' | 'pulls' | 'runs' | 'jobs' | 'info' | 'issues' | 'releases'
 
 /** What a delivery is news of. */
 export interface HookNews {
@@ -95,12 +96,17 @@ export function hookNews(payload: unknown): HookNews | null {
   // A commit's checks or statuses moved: only GraphQL says them.
   if ('check_suite' in body || ('sha' in body && 'context' in body && 'state' in body)) return news(['branches', 'pulls'], ['branches', 'pulls'])
   if ('pull_request' in body || 'pull_request' in obj(body['issue'])) return news(['pulls'], ['pulls'])
-  if ('release' in body) return news(['branches', 'info'])
+  // An issue, or a comment on one.
+  if ('issue' in body) return news(['issues'])
+  if ('release' in body) return news(['branches', 'info', 'releases'])
   if ('pusher' in body) {
-    const tag = typeof body['ref'] === 'string' && body['ref'].startsWith('refs/tags/')
-    return news(tag ? ['branches', 'info'] : ['branches'], ['branches'])
+    const ref = typeof body['ref'] === 'string' ? body['ref'] : ''
+    const tag = ref.startsWith('refs/tags/')
+    // A push to the default branch moves what it holds since the latest release.
+    const onDefault = ref === `refs/heads/${String(obj(body['repository'])['default_branch'] ?? '')}`
+    return news(tag ? ['branches', 'info', 'releases'] : onDefault ? ['branches', 'releases'] : ['branches'], ['branches'])
   }
-  if ('ref_type' in body) return news(body['ref_type'] === 'tag' ? ['branches', 'info'] : ['branches'])
+  if ('ref_type' in body) return news(body['ref_type'] === 'tag' ? ['branches', 'info', 'releases'] : ['branches'])
   return news([])
 }
 

@@ -28,7 +28,7 @@ import { isMoving } from './states'
 export type Tier = 'hot' | 'active' | 'warm' | 'cold'
 
 /** What is polled about a repository, each on its own clock. */
-export type Part = 'branches' | 'pulls' | 'runs' | 'jobs' | 'workflows'
+export type Part = 'branches' | 'pulls' | 'runs' | 'jobs' | 'workflows' | 'issues' | 'releases'
 
 const SECOND = 1000
 const MINUTE = 60 * SECOND
@@ -45,10 +45,10 @@ const DAY = 24 * HOUR
  * an hour is generous even for a hot repository.
  */
 export const INTERVALS: Record<Tier, Record<Part, number>> = {
-  hot: { branches: 15 * SECOND, pulls: 30 * SECOND, runs: 10 * SECOND, jobs: 10 * SECOND, workflows: 30 * MINUTE },
-  active: { branches: MINUTE, pulls: MINUTE, runs: MINUTE, jobs: 30 * SECOND, workflows: 30 * MINUTE },
-  warm: { branches: 5 * MINUTE, pulls: 5 * MINUTE, runs: 5 * MINUTE, jobs: MINUTE, workflows: HOUR },
-  cold: { branches: 30 * MINUTE, pulls: 30 * MINUTE, runs: 30 * MINUTE, jobs: 5 * MINUTE, workflows: 6 * HOUR },
+  hot: { branches: 15 * SECOND, pulls: 30 * SECOND, runs: 10 * SECOND, jobs: 10 * SECOND, workflows: 30 * MINUTE, issues: MINUTE, releases: 5 * MINUTE },
+  active: { branches: MINUTE, pulls: MINUTE, runs: MINUTE, jobs: 30 * SECOND, workflows: 30 * MINUTE, issues: 2 * MINUTE, releases: 10 * MINUTE },
+  warm: { branches: 5 * MINUTE, pulls: 5 * MINUTE, runs: 5 * MINUTE, jobs: MINUTE, workflows: HOUR, issues: 10 * MINUTE, releases: HOUR },
+  cold: { branches: 30 * MINUTE, pulls: 30 * MINUTE, runs: 30 * MINUTE, jobs: 5 * MINUTE, workflows: 6 * HOUR, issues: HOUR, releases: 6 * HOUR },
 }
 
 /** How long a repository stays *active* and *warm* after it last moved. */

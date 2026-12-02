@@ -14,7 +14,7 @@
  */
 
 import type { EngineClient } from '../engine/client'
-import type { Change, ConfigPatch, EngineStatus, Graph, JobState, Layout, Notice, Pull, RepoState, Run, Snapshot } from '../model'
+import type { Action, ActionResult, Change, ConfigPatch, EngineStatus, Graph, JobState, Layout, Notice, Pull, RepoState, Run, Snapshot, WorkflowInput } from '../model'
 import { DEFAULT_LAYOUT, activityOf } from '../model'
 import { normalizeLayout } from '../layout'
 import { drawnHistory, drawsRef, judgeBranches, maskSignature } from '../branches'
@@ -22,6 +22,7 @@ import { now } from '../clock'
 import { demoQueues, demoRepos, DEPENDABOT, OWNER, rng, sha } from './data'
 import { demoGraph } from './graph'
 import { demoHooks, demoInbox, pullNotice, runNotice, sortNotices } from './inbox'
+import { checksOf, demoChecks, demoCounts } from './checks'
 
 /** Where the demo keeps the board's layout: this browser, as the site has no file to write. */
 const LAYOUT_KEY = 'ght:demo:layout'
@@ -121,6 +122,85 @@ export class DemoEngine implements EngineClient {
       }
     }
     if (patch.owners !== undefined) this.publish({ type: 'status', status: { ...this.state.status, owners: patch.owners } })
+  }
+
+  /**
+   * The actions (SPECS §2.2, §3.8): nothing is asked of GitHub — the board
+   * does what GitHub would have done, and the answer says it is a sample.
+   */
+  act(action: Action): Promise<ActionResult> {
+    const stamp = iso(now())
+    const sample = (message: string, extra: Partial<ActionResult> = {}): Promise<ActionResult> => Promise.resolve({ ok: true, message: `${message} A sample: the demo asks GitHub nothing.`, ...extra })
+    const refuse = (message: string): Promise<ActionResult> => Promise.resolve({ ok: false, message })
+    const state = 'repo' in action ? this.state.repos.find((each) => each.repo.key === action.repo) : undefined
+    if ('repo' in action && state === undefined) return refuse(`${action.repo} is not a repository ght tracks.`)
+    const change = (next: RepoState): void => {
+      next.activity = activityOf(next)
+      this.publish({ type: 'repo', state: next })
+    }
+    switch (action.kind) {
+      case 'rerun-failed':
+      case 'cancel-run': {
+        if (state === undefined) return refuse('No repository was named.')
+        const run = state.runs.find((each) => each.id === action.run)
+        if (run === undefined) return refuse('That run is not one ght knows.')
+        const moved: Run =
+          action.kind === 'cancel-run'
+            ? { ...run, state: 'bypassed', updatedAt: stamp, jobs: null }
+            : { ...run, state: 'queued', attempt: run.attempt + 1, updatedAt: stamp, startedAt: stamp, jobs: { done: 0, total: run.jobs?.total ?? 3, failed: 0 } }
+        change({ ...state, runs: state.runs.map((each) => (each.id === run.id ? moved : each)) })
+        return sample(action.kind === 'cancel-run' ? `${run.name} #${run.number} is cancelled.` : `The failed jobs of ${run.name} #${run.number} are running again.`)
+      }
+      case 'checks': {
+        const checks = state === undefined ? null : demoChecks(state, action.sha)
+        return checks === null ? refuse('ght does not know that commit.') : Promise.resolve({ ok: true, message: '', checks })
+      }
+      case 'workflow-inputs': {
+        const flow = state?.workflows.find((each) => each.id === action.workflow)
+        if (flow === undefined) return refuse('ght does not know that workflow.')
+        // The demo's checks run on pushes only; its other workflows can be started by hand.
+        if (/test|ci|check|lint/i.test(flow.name)) return refuse(`${flow.name} cannot be started by hand: its file has no workflow_dispatch.`)
+        const inputs: WorkflowInput[] = /release/i.test(flow.name)
+          ? [
+              { name: 'version', description: 'The version to release, as 1.2.3', required: true, type: 'string', default: '', options: [] },
+              { name: 'channel', description: 'Where to publish it', required: false, type: 'choice', default: 'pypi', options: ['pypi', 'testpypi'] },
+              { name: 'dry-run', description: 'Build everything, publish nothing', required: false, type: 'boolean', default: 'true', options: [] },
+            ]
+          : []
+        return Promise.resolve({ ok: true, message: '', inputs })
+      }
+      case 'dispatch': {
+        if (state === undefined) return refuse('No repository was named.')
+        const flow = state.workflows.find((each) => each.id === action.workflow)
+        if (flow === undefined) return refuse('ght does not know that workflow.')
+        const previous = state.runs.find((run) => run.workflowId === flow.id)
+        const id = 30_000_000_000 + Math.floor(this.random() * 1e9)
+        const run: Run = { id, workflowId: flow.id, name: flow.name, title: `${flow.name} by hand`, number: (previous?.number ?? 0) + 1, attempt: 1, state: 'queued', event: 'workflow_dispatch', branch: action.ref, sha: sha(this.random), actor: OWNER, createdAt: stamp, updatedAt: stamp, startedAt: stamp, url: `${state.repo.url}/actions/runs/${id}`, jobs: { done: 0, total: previous?.jobs?.total ?? 2, failed: 0 } }
+        change({ ...state, runs: [run, ...state.runs].slice(0, 40) })
+        return sample(`${flow.name} is starting on ${action.ref}.`)
+      }
+      case 'mark-read':
+        this.publish({ type: 'inbox', inbox: { ...this.state.inbox, notices: this.state.inbox.notices.filter((notice) => notice.id !== action.thread) } })
+        return sample('Marked read.')
+      case 'mark-all-read':
+        this.publish({ type: 'inbox', inbox: { ...this.state.inbox, notices: [], more: false } })
+        return sample('Every notification is marked read.')
+      case 'approve': {
+        if (state === undefined) return refuse('No repository was named.')
+        if (!state.pulls.some((pull) => pull.number === action.pull)) return refuse('That pull request is not open.')
+        change({ ...state, pulls: state.pulls.map((pull) => (pull.number === action.pull ? { ...pull, review: 'approved', updatedAt: stamp } : pull)) })
+        return sample(`#${action.pull} is approved.`)
+      }
+      case 'merge': {
+        if (state === undefined) return refuse('No repository was named.')
+        const pull = state.pulls.find((each) => each.number === action.pull)
+        if (pull === undefined) return refuse('That pull request is not open.')
+        if (pull.mergeable === false) return refuse(`#${pull.number} conflicts with ${pull.base}: GitHub would not merge it.`)
+        const merged: Pull = { ...pull, state: 'merged', closedAt: stamp, updatedAt: stamp }
+        change({ ...state, pulls: state.pulls.filter((each) => each !== pull), closed: [merged, ...state.closed].slice(0, 6) })
+        return sample(`#${pull.number} is merged${action.method === 'squash' ? ', squashed' : action.method === 'rebase' ? ', rebased' : ''}.`)
+      }
+    }
   }
 
   /** Start the simulation. Nothing happens in a still demo. */
@@ -332,7 +412,7 @@ export class DemoEngine implements EngineClient {
       const run = state.runs.find((candidate) => candidate.branch === branch.name)
       const head = branch.commits[0]
       if (run === undefined || head === undefined || head.checks === run.state) return branch
-      return { ...branch, commits: [{ ...head, checks: run.state }, ...branch.commits.slice(1)] }
+      return { ...branch, commits: [{ ...head, checks: run.state, counts: demoCounts(run.state, head.counts?.total ?? checksOf(state.workflows.length)) }, ...branch.commits.slice(1)] }
     })
   }
 
@@ -352,6 +432,7 @@ export class DemoEngine implements EngineClient {
       date: iso(at),
       url: `${state.repo.url}/commit/${hash}`,
       checks: 'queued' as JobState,
+      counts: demoCounts('queued', checksOf(state.workflows.length)),
     }
     const branches = state.branches
       .map((branch) =>
@@ -428,6 +509,8 @@ export class DemoEngine implements EngineClient {
       base: state.repo.defaultBranch,
       review: 'required',
       checks: 'running',
+      counts: demoCounts('running', checksOf(state.workflows.length)),
+      headSha: sha(this.random),
       mergeable: true,
       additions: 2,
       deletions: 2,

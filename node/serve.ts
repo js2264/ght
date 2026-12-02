@@ -7,6 +7,7 @@
  *     POST /api/refresh    {"key": "owner/name" | null}
  *     POST /api/focus      {"key": "owner/name" | null}
  *     POST /api/configure  {"layout"?, "owners"?, "include"?, "exclude"?} — checked by the engine
+ *     POST /api/act        an action (SPECS §3.8), checked by the engine; answers what happened
  *     GET  /…              the page (dist-server/app), any unknown path answered with index.html
  *
  * **Local only.** It listens on 127.0.0.1, and it answers only requests whose
@@ -114,6 +115,17 @@ export function serve(options: ServeOptions): Promise<{ url: string; close(): vo
         }
         engine.configure(patch)
         response.writeHead(204).end()
+        return
+      }
+      if (url.pathname === '/api/act' && request.method === 'POST') {
+        if (!(request.headers['content-type'] ?? '').startsWith('application/json')) {
+          response.writeHead(415).end()
+          return
+        }
+        // A workflow's ten inputs are the most an action carries.
+        const action = await body(request, 128_000)
+        const result = await engine.act(action as Parameters<EngineClient['act']>[0])
+        response.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' }).end(JSON.stringify(result))
         return
       }
       if ((url.pathname === '/api/refresh' || url.pathname === '/api/focus') && request.method === 'POST') {

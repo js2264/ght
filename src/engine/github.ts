@@ -67,6 +67,12 @@ export type Resource = 'core' | 'graphql' | 'search'
 export interface GitHubOptions {
   token: string
   fetch?: typeof fetch
+  /**
+   * Running in a browser tab (SPECS §2.3): only the headers a cross-origin
+   * preflight is sure to let through — no `user-agent`, which a page cannot
+   * set, and no API version, which is GitHub's default anyway.
+   */
+  browser?: boolean
   /** Told of every bucket's state, from the headers of every response. */
   onRate?(resource: Resource, budget: Budget): void
 }
@@ -85,8 +91,7 @@ export class GitHub {
     return {
       accept: 'application/vnd.github+json',
       authorization: `Bearer ${this.options.token}`,
-      'x-github-api-version': '2022-11-28',
-      'user-agent': 'ght',
+      ...(this.options.browser === true ? {} : { 'x-github-api-version': '2022-11-28', 'user-agent': 'ght' }),
       ...extra,
     }
   }
@@ -179,8 +184,15 @@ export class GitHub {
       headers: this.headers({ 'content-type': 'application/json' }),
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     })
-    if (!response.ok) throw new GitHubError(`${response.status} ${await reason(response)} (${method} ${path})`, response.status)
-    return response.status === 204 ? null : ((await response.json()) as T)
+    if (!response.ok) throw new GitHubError(`${await reason(response)} (${response.status})`, response.status)
+    // 204 and 205 have no body, and a 202 may have none worth reading.
+    const text = await response.text()
+    if (text.trim() === '') return null
+    try {
+      return JSON.parse(text) as T
+    } catch {
+      return null
+    }
   }
 }
 

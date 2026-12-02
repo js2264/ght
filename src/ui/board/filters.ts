@@ -14,18 +14,26 @@
  * that order, and a frame moves as one card in them.
  */
 
-import type { Layout, Metarepo, Pull, RepoState } from '../../model'
+import type { Issue, Layout, Metarepo, Pull, Registry, RepoState } from '../../model'
 import { STATE_RANK, worst } from '../../engine/states'
 import { boardEntries, members } from '../../layout'
 import { readPref, writePref } from '../dom'
 
-export type View = 'commits' | 'pulls' | 'actions'
+export type View = 'commits' | 'pulls' | 'actions' | 'issues' | 'releases'
+
+/** Every view, in the order the switch and the keys give them. */
+export const VIEWS: View[] = ['commits', 'pulls', 'actions', 'issues', 'releases']
+
+/** The registries a view can be narrowed to, in the order their toggles stand. */
+export const REGISTRIES: Registry[] = ['pypi', 'bioconductor', 'bioconda']
 
 export type Sort = 'manual' | 'activity' | 'name' | 'failing'
 
 export interface Filters {
   /** An owner's login, or `''` for every owner. */
   owner: string
+  /** Only the repositories with a package on one of these registries; none: every repository (SPECS §5.4). */
+  registries: Registry[]
   /** Words a repository's name or description must contain. Not stored: a search is for now. */
   query: string
   forks: boolean
@@ -48,10 +56,17 @@ export interface Filters {
   failing: boolean
   /** Actions: only the default branch's runs, no section for the other branches. */
   defaultOnly: boolean
+  /** Issues: leave the repositories with no issue to show off the board. */
+  onlyWithIssues: boolean
+  /** Releases: leave off the repositories that never released, on GitHub or on a registry. */
+  onlyReleased: boolean
+  /** Releases: only the repositories whose default branch moved since their latest release. */
+  unreleased: boolean
 }
 
 const BASE: Filters = {
   owner: '',
+  registries: [],
   query: '',
   forks: true,
   sort: 'manual',
@@ -65,9 +80,12 @@ const BASE: Filters = {
   onlyWithRuns: true,
   failing: false,
   defaultOnly: false,
+  onlyWithIssues: true,
+  onlyReleased: true,
+  unreleased: false,
 }
 
-export const DEFAULTS: Record<View, Filters> = { commits: { ...BASE }, pulls: { ...BASE }, actions: { ...BASE } }
+export const DEFAULTS: Record<View, Filters> = { commits: { ...BASE }, pulls: { ...BASE }, actions: { ...BASE }, issues: { ...BASE }, releases: { ...BASE } }
 
 /** How far back a closed or merged pull request is still shown, greyed. */
 export const CLOSED_FOR = 14 * 24 * 60 * 60 * 1000
@@ -83,6 +101,10 @@ export function loadFilters(view: View): Filters {
     for (const key of Object.keys(out) as Array<keyof Filters>) {
       const value = parsed[key]
       if (key === 'query') continue
+      if (key === 'registries') {
+        out.registries = Array.isArray(value) ? REGISTRIES.filter((registry) => (value as unknown[]).includes(registry)) : []
+        continue
+      }
       if (typeof value === typeof out[key]) (out as unknown as Record<string, unknown>)[key] = value
     }
     if (!['manual', 'activity', 'name', 'failing'].includes(out.sort)) out.sort = 'manual'
@@ -114,9 +136,18 @@ export function pullsShown(state: RepoState, filters: Filters, me: string | null
 }
 
 /** Whether a repository passes a view's filters — not whether it is on the board, which the layout says. */
+/** The issues a card shows in the issues view: the open ones, and the recently closed unless *only open*; *mine*, those you opened or are assigned. */
+export function issuesShown(state: RepoState, filters: Filters, me: string | null, at: number): { open: Issue[]; closed: Issue[] } {
+  const mine = (issue: Issue): boolean => !filters.mine || (me !== null && (issue.author.login === me || issue.assignees.some((person) => person.login === me)))
+  const open = state.issues.filter(mine)
+  const closed = filters.openOnly ? [] : state.closedIssues.filter((issue) => mine(issue) && issue.closedAt !== null && at - Date.parse(issue.closedAt) <= CLOSED_FOR)
+  return { open, closed }
+}
+
 export function passes(state: RepoState, view: View, filters: Filters, me: string | null, at: number): boolean {
   const repo = state.repo
   if (filters.owner !== '' && repo.owner !== filters.owner) return false
+  if (filters.registries.length > 0 && !state.packages.some((pkg) => filters.registries.includes(pkg.registry))) return false
   if (!filters.forks && repo.fork) return false
   const query = filters.query.trim().toLowerCase()
   if (query !== '' && !`${repo.key} ${repo.description}`.toLowerCase().includes(query)) return false
@@ -127,6 +158,14 @@ export function passes(state: RepoState, view: View, filters: Filters, me: strin
   if (view === 'actions' && state.loaded.runs) {
     if (filters.onlyWithRuns && state.runs.length === 0 && state.workflows.length === 0) return false
     if (filters.failing && health(state) !== 'failed') return false
+  }
+  if (view === 'issues' && state.loaded.issues && filters.onlyWithIssues) {
+    const { open, closed } = issuesShown(state, filters, me, at)
+    if (open.length === 0 && closed.length === 0) return false
+  }
+  if (view === 'releases' && state.loaded.releases) {
+    if (filters.onlyReleased && state.releases.length === 0 && state.packages.length === 0) return false
+    if (filters.unreleased && (state.unreleased === null || state.unreleased.commits === 0)) return false
   }
   return true
 }
@@ -169,7 +208,7 @@ export function arrange(repos: RepoState[], layout: Layout, view: View, filters:
     // An empty frame stands only where nothing narrows the board: it is
     // where repositories are dropped, and a filter should not make it look
     // like one that has nothing in it.
-    const narrowed = filters.owner !== '' || filters.query !== '' || !filters.forks || view !== 'commits'
+    const narrowed = filters.owner !== '' || filters.registries.length > 0 || filters.query !== '' || !filters.forks || view !== 'commits'
     if (shown.length === 0 && narrowed) continue
     items.push({ kind: 'meta', meta, members: shown })
   }

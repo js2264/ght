@@ -59,6 +59,8 @@ const STEPS = [
     },
   },
   { name: 'actions', hash: 'actions' },
+  { name: 'issues', hash: 'issues' },
+  { name: 'releases', hash: 'releases' },
   {
     name: 'selected-columns',
     hash: 'commits/js2264/chromosomix',
@@ -152,7 +154,7 @@ const STEPS = [
     name: 'refreshing',
     hash: 'actions',
     async act(page) {
-      await page.keyboard.press('r')
+      await page.locator('.view-refresh').click()
     },
   },
   {
@@ -211,6 +213,42 @@ const STEPS = [
     hash: 'actions',
     async act(page) {
       await page.locator('.status-instant').hover()
+    },
+  },
+  {
+    name: 'checks-hover',
+    hash: 'commits',
+    async act(page) {
+      await page.locator('.repo-card[data-key="koszullab/metaTOR"] .checks-mark[data-checks-sha]').first().hover()
+      await page.waitForSelector('.checks-card:not([hidden]) .checks-card-row')
+    },
+  },
+  {
+    name: 'confirm-merge',
+    hash: 'pulls',
+    async act(page) {
+      const row = page.locator('.repo-card .pull-row:has([data-act="merge"])').first()
+      await row.hover()
+      await row.locator('[data-act="merge"]').click()
+      await page.waitForSelector('.modal-confirm')
+    },
+  },
+  {
+    name: 'run-workflow',
+    hash: 'actions',
+    async act(page) {
+      const row = page.locator('.repo-card[data-key="koszullab/metaTOR"] .flow-row', { hasText: 'Release' }).first()
+      await row.hover()
+      await row.locator('[data-act="dispatch"]').click()
+      await page.waitForSelector('.modal-confirm input[aria-label="version"]')
+    },
+  },
+  {
+    name: 'sign-in',
+    hash: 'commits',
+    async act(page) {
+      await page.locator('.sign-in').click()
+      await page.waitForSelector('.modal-confirm')
     },
   },
   { name: 'narrow', hash: 'pulls', viewport: { width: 1024, height: 760 } },

@@ -89,7 +89,7 @@ describe('what GitHub says beyond the activity', () => {
     )
     expect(info).toMatchObject({ homepage: null, topics: ['hi-c', 'metagenomics'], licence: { spdx: 'GPL-3.0' }, watchers: 7, forks: 9, issues: 4, commits: 1204, releases: 31, tags: 40, size: 51234, pushedAt: '2026-12-01T10:00:00Z' })
     expect(info.languages).toEqual([{ name: 'Python', share: 0.9 }, { name: 'Shell', share: 0.1 }])
-    expect(info.release).toEqual({ tag: 'v1.4.0', name: 'metaTOR 1.4.0', publishedAt: '2026-11-17T11:50:00Z', url: 'u1', prerelease: false })
+    expect(info.release).toEqual({ tag: 'v1.4.0', name: 'metaTOR 1.4.0', publishedAt: '2026-11-17T11:50:00Z', url: 'u1', prerelease: false, draft: false })
     expect(info.packages).toEqual([{ registry: 'pypi', name: 'metator' }, { registry: 'bioconda', name: 'metator' }])
     expect(graphInfo({}, repo)).toMatchObject({ licence: null, languages: [], commits: null, release: null, packages: [] })
   })

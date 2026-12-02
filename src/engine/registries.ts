@@ -34,6 +34,8 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 export interface RegistryOptions {
   fetch?: typeof fetch
   now?(): number
+  /** Running in a browser tab (SPECS §2.3): no conditions, and Bioconductor said to be out of reach. */
+  browser?: boolean
 }
 
 interface Held {
@@ -53,15 +55,20 @@ export class Registries {
   /** Bioconductor's indexes, parsed once per answer. */
   private readonly indexes = new Map<string, { body: string; versions: Map<string, string> }>()
 
+  private readonly browser: boolean
+
   constructor(options: RegistryOptions = {}) {
     this.fetcher = options.fetch ?? fetch
     this.now = options.now ?? Date.now
+    this.browser = options.browser === true
   }
 
   /** What a registry says of a package, or `null` when it does not have it. */
   async read(ref: PackageRef): Promise<PackageInfo | null> {
     try {
       if (ref.registry === 'pypi') return await this.pypi(ref.name)
+      // Bioconductor's pages say nothing of other origins: a browser tab may not read them.
+      if (ref.registry === 'bioconductor' && this.browser) return { ...this.base(ref, `https://bioconductor.org/packages/${ref.name}`), problem: 'Bioconductor does not let a browser tab read it: its release, builds and downloads are in the desktop app and in ght serve.' }
       if (ref.registry === 'bioconductor') return await this.bioconductor(ref.name)
       return await this.bioconda(ref.name)
     } catch (error) {
@@ -76,8 +83,9 @@ export class Registries {
   private async get(url: string): Promise<string> {
     const held = this.held.get(url)
     const headers: Record<string, string> = { accept: 'application/json, text/plain, */*' }
-    if (held?.etag) headers['if-none-match'] = held.etag
-    if (held?.modified) headers['if-modified-since'] = held.modified
+    // In a tab, a condition would need a preflight the registries do not answer; the browser's own cache asks instead.
+    if (!this.browser && held?.etag) headers['if-none-match'] = held.etag
+    if (!this.browser && held?.modified) headers['if-modified-since'] = held.modified
     const response = await this.fetcher(url, { headers })
     if (response.status === 304 && held !== undefined) return held.body
     if (response.status === 404 || response.status === 410) throw new Absent(url)

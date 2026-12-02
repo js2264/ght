@@ -10,13 +10,15 @@
  * The app is a map of where to go, and GitHub is where things are done.
  */
 
-import type { Branch, Commit, Metarepo, Person, Pull, RepoState, Run } from '../../model'
+import type { Branch, CheckCounts, Commit, Issue, JobState, Metarepo, PackageInfo, Person, Pull, Release, RepoState, Run } from '../../model'
 import { STATE_WORDS, isMoving, worst } from '../../engine/states'
 import { el, link } from '../dom'
+import type { IconName } from '../icons'
 import { icon } from '../icons'
 import { avatar, labelChip, num, ring } from '../marks'
 import { elapsed, timeAgo } from '../time'
-import { health, pullsShown, type Filters, type View } from './filters'
+import { health, issuesShown, pullsShown, type Filters, type View } from './filters'
+import { BUILD_STATE, REGISTRY_NAMES, behind } from '../repository'
 
 /** Each segment of a branch name escaped, the slashes kept: `js/deck-cells`, never `js%2Fdeck-cells`. */
 export function pathOf(branch: string): string {
@@ -46,9 +48,9 @@ function grip(what: string, draggable: boolean): HTMLElement {
   return el(
     'span',
     {
-      class: `card-grip${draggable ? '' : ' is-off'}`,
-      title: draggable ? `Drag to move ${what}; drop it on a card to make a metarepo` : 'Cards move by hand in your own order: pick it in the order menu',
-      attrs: { draggable: String(draggable), 'aria-hidden': 'true' },
+      class: 'card-grip',
+      title: draggable ? `Drag to move ${what}; drop it on a card to make a metarepo` : `Drag to move ${what}: the board goes back to your order, the one cards move in`,
+      attrs: { draggable: 'true', 'aria-hidden': 'true' },
     },
     icon('grip-vertical', { size: 14 }),
   )
@@ -99,13 +101,31 @@ function head(state: RepoState, context: CardContext): HTMLElement {
 }
 
 function body(state: RepoState, view: View, filters: Filters, context: CardContext): HTMLElement {
-  const content = view === 'commits' ? commits(state, filters, context) : view === 'pulls' ? pulls(state, filters, context) : actions(state, filters)
+  const content =
+    view === 'commits'
+      ? commits(state, filters, context)
+      : view === 'pulls'
+        ? pulls(state, filters, context)
+        : view === 'issues'
+          ? issues(state, filters, context)
+          : view === 'releases'
+            ? releases(state, filters)
+            : actions(state, filters)
   return el(
     'div',
     { class: 'card-body' },
     ...content,
     state.problems.length === 0 ? null : el('p', { class: 'card-problem', title: state.problems.join('\n') }, icon('triangle-exclamation-point', { size: 12 }), state.problems[0] ?? ''),
   )
+}
+
+/**
+ * A row's action (SPECS §3.8): a small button that opens its confirmation —
+ * the window answers every `data-act` (src/app/App.ts). Shown on the row
+ * under the pointer or with the keyboard in it.
+ */
+export function actButton(act: string, name: IconName, title: string, data: Record<string, string>): HTMLElement {
+  return el('button', { class: 'row-act', type: 'button', title, attrs: { 'aria-label': title }, dataset: { act, ...data } }, icon(name, { size: 12 }))
 }
 
 function reading(what: string): HTMLElement {
@@ -130,7 +150,8 @@ function who(person: Person): HTMLElement {
  * which is the default branch on a quiet day and the feature branch on a busy
  * one; picking another keeps it picked for that card until the app reloads.
  * Under the list, the other branches that moved lately, each with how far
- * ahead and behind the default branch it stands, linked to the comparison.
+ * ahead and behind the default branch it stands, linked to the repository at
+ * that branch.
  */
 function commits(state: RepoState, filters: Filters, context: CardContext): HTMLElement[] {
   if (!state.loaded.branches) return [reading('the branches')]
@@ -147,7 +168,7 @@ function commits(state: RepoState, filters: Filters, context: CardContext): HTML
   select.addEventListener('change', () => context.setBranch(repo.key, select.value))
 
   const list = branch.commits.filter((commit) => !filters.hideBots || !commit.author.bot).slice(0, filters.compact ? 4 : 6)
-  const rows = list.length === 0 ? [empty(branch.commits.length === 0 ? 'No commit read on this branch.' : 'Only bots committed here lately.')] : list.map((commit) => commitRow(commit))
+  const rows = list.length === 0 ? [empty(branch.commits.length === 0 ? 'No commit read on this branch.' : 'Only bots committed here lately.')] : list.map((commit) => commitRow(commit, repo.key))
 
   const others = state.branches.filter((candidate) => candidate.name !== branch.name).slice(0, 4)
   const parts: Array<HTMLElement | null> = [
@@ -167,11 +188,25 @@ function commits(state: RepoState, filters: Filters, context: CardContext): HTML
   return parts.filter((node): node is HTMLElement => node !== null)
 }
 
-function commitRow(commit: Commit): HTMLElement {
+/**
+ * A commit's checks as a ring and how many are fine of how many — *3/4* —
+ * and, under the pointer, each of them (src/ui/checksCard.ts).
+ */
+export function checksMark(state: JobState, counts: CheckCounts | null, repo: string, sha: string): HTMLElement {
+  const words = counts === null ? `Checks: ${STATE_WORDS[state]}` : `Checks: ${STATE_WORDS[state]} — ${counts.ok} of ${counts.total} fine`
+  return el(
+    'span',
+    { class: 'checks-mark', attrs: { 'aria-label': words }, dataset: sha === '' || state === 'never' ? {} : { checksRepo: repo, checksSha: sha, checksState: state } },
+    ring(state),
+    counts === null || counts.total === 0 ? null : el('span', { class: `check-count is-${state}`, text: `${counts.ok}/${counts.total}` }),
+  )
+}
+
+function commitRow(commit: Commit, repo: string): HTMLElement {
   return el(
     'li',
     { class: 'commit-row' },
-    ring(commit.checks, `Checks: ${STATE_WORDS[commit.checks]}`),
+    checksMark(commit.checks, commit.counts, repo, commit.sha),
     link(commit.url, { class: 'sha', text: shortSha(commit.sha), title: commit.sha }),
     link(commit.url, { class: 'commit-text', text: commit.headline, title: commit.headline }),
     who(commit.author),
@@ -182,10 +217,11 @@ function commitRow(commit: Commit): HTMLElement {
 function branchChip(state: RepoState, branch: Branch): HTMLElement {
   const repo = state.repo
   const isDefault = branch.name === repo.defaultBranch
-  const href = isDefault ? `${repo.url}/tree/${pathOf(branch.name)}` : `${repo.url}/compare/${pathOf(repo.defaultBranch)}...${pathOf(branch.name)}`
+  // A branch's name goes to the repository at that branch, its landing page as GitHub shows it.
+  const href = `${repo.url}/tree/${pathOf(branch.name)}`
   const title = isDefault
     ? `${branch.name}, the default branch`
-    : `${branch.name}: ${branch.ahead ?? '?'} ahead of ${repo.defaultBranch}, ${branch.behind ?? '?'} behind — compare on GitHub`
+    : `${branch.name}: ${branch.ahead ?? '?'} ahead of ${repo.defaultBranch}, ${branch.behind ?? '?'} behind — the repository at ${branch.name}, on GitHub`
   return link(
     href,
     { class: `branch-chip${isDefault ? ' is-default' : ''}`, title },
@@ -249,7 +285,7 @@ export function pullRow(pull: Pull, withRepo = false): HTMLElement {
     el(
       'div',
       { class: 'pull-line' },
-      link(`${pull.url}/checks`, { class: 'pull-ring', title: `Checks: ${STATE_WORDS[pull.checks]}` }, ring(pull.checks)),
+      link(`${pull.url}/checks`, { class: 'pull-ring' }, checksMark(pull.checks, pull.counts, pull.repo, pull.headSha)),
       link(pull.url, { class: 'pull-number', text: withRepo ? `${pull.repo}#${pull.number}` : `#${pull.number}`, title: `${pull.repo}#${pull.number}` }),
       link(pull.url, { class: 'pull-title', text: pull.title, title: pull.title }),
     ),
@@ -264,6 +300,15 @@ export function pullRow(pull: Pull, withRepo = false): HTMLElement {
       ...pull.labels.slice(0, 2).map((label) => labelChip(label)),
       timeAgo(pull.updatedAt, 'row-time'),
     ),
+    // A pull request elsewhere — in the queues — is acted on on GitHub; a draft is neither approved nor merged.
+    withRepo || pull.draft
+      ? null
+      : el(
+          'span',
+          { class: 'row-acts' },
+          actButton('approve', 'check', `Approve #${pull.number}…`, { repo: pull.repo, pull: String(pull.number) }),
+          pull.mergeable === false ? null : actButton('merge', 'git-merge', `Merge #${pull.number}…`, { repo: pull.repo, pull: String(pull.number) }),
+        ),
   )
 }
 
@@ -287,6 +332,122 @@ function closedRow(pull: Pull, withRepo: boolean): HTMLElement {
       el('span', { class: 'cx-chip pill-closed', text: merged ? 'merged' : 'closed' }),
       pull.closedAt === null ? null : timeAgo(pull.closedAt, 'row-time'),
     ),
+  )
+}
+
+// ---- Issues (SPECS §5.6) -------------------------------------------------------
+
+/** What a closed issue's reason says, in words: never the grey alone. */
+const CLOSED_WORDS: Record<NonNullable<Issue['reason']>, string> = { completed: 'completed', not_planned: 'not planned', duplicate: 'duplicate' }
+
+/**
+ * The open issues, most recently updated first, and under them the recently
+ * closed, greyed, each with its mark and its word; the rest on GitHub.
+ */
+function issues(state: RepoState, filters: Filters, context: CardContext): HTMLElement[] {
+  if (!state.loaded.issues) return [reading('the issues')]
+  const { open, closed } = issuesShown(state, filters, context.me, context.at)
+  if (open.length === 0 && closed.length === 0) return [empty('No open issue.', `${state.repo.url}/issues`, 'Issues on GitHub')]
+  const limit = filters.compact ? 3 : 6
+  const out: HTMLElement[] = []
+  if (open.length > 0) out.push(el('ol', { class: 'pull-list issue-list' }, ...open.slice(0, limit).map((issue) => issueRow(issue))))
+  // The facts count every open issue; the list holds the fifty updated last.
+  const total = filters.mine ? open.length : Math.max(open.length, state.info?.issues ?? 0)
+  if (total > Math.min(limit, open.length) && open.length > 0) out.push(el('p', { class: 'card-more' }, link(`${state.repo.url}/issues`, { text: `${num(total - Math.min(limit, open.length))} more on GitHub` })))
+  if (open.length === 0) out.push(el('p', { class: 'card-empty', text: 'Nothing open.' }))
+  if (closed.length > 0) {
+    out.push(el('div', { class: 'card-subhead', text: 'recently closed' }), el('ol', { class: 'pull-list is-closed' }, ...closed.slice(0, filters.compact ? 2 : 3).map((issue) => issueRow(issue))))
+  }
+  return out
+}
+
+export function issueRow(issue: Issue, withRepo = false): HTMLElement {
+  const closed = issue.state === 'closed'
+  const reason = issue.reason ?? 'completed'
+  const number = withRepo ? `${issue.repo}#${issue.number}` : `#${issue.number}`
+  return el(
+    'li',
+    { class: `pull-row issue-row${closed ? ` is-closed is-${reason}` : ''}` },
+    el(
+      'div',
+      { class: 'pull-line' },
+      el('span', { class: `issue-mark${closed ? '' : ' is-open'}`, title: closed ? `Closed: ${CLOSED_WORDS[reason]}` : 'Open' }, icon(closed ? (reason === 'completed' ? 'circle-check' : 'circle-slash') : 'circle-dot', { size: 13 })),
+      link(issue.url, { class: 'pull-number', text: number, title: `${issue.repo}#${issue.number}` }),
+      link(issue.url, { class: 'pull-title', text: issue.title, title: issue.title }),
+    ),
+    el(
+      'div',
+      { class: 'pull-facts' },
+      who(issue.author),
+      closed ? el('span', { class: 'cx-chip pill-closed', text: CLOSED_WORDS[reason] }) : null,
+      ...issue.assignees.slice(0, 2).map((person) => el('span', { class: 'fact assignee', title: `Assigned to ${person.name}` }, icon('user-check', { size: 11 }), person.name)),
+      issue.comments > 0 ? el('span', { class: 'fact', title: `${issue.comments} comment${issue.comments === 1 ? '' : 's'}` }, icon('message-square', { size: 11 }), String(issue.comments)) : null,
+      ...issue.labels.slice(0, 2).map((label) => labelChip(label)),
+      timeAgo(closed && issue.closedAt !== null ? issue.closedAt : issue.updatedAt, 'row-time'),
+    ),
+  )
+}
+
+// ---- Releases (SPECS §5.7) ------------------------------------------------------
+
+/**
+ * The latest release, what the default branch holds since it, the draft
+ * waiting, what each registry serves — and says when one is behind — then the
+ * releases before it.
+ */
+function releases(state: RepoState, filters: Filters): HTMLElement[] {
+  if (!state.loaded.releases) return [reading('the releases')]
+  const repo = state.repo
+  const published = state.releases.filter((release) => !release.draft)
+  const latest = published.find((release) => !release.prerelease) ?? published[0] ?? null
+  if (latest === null && state.packages.length === 0) return [empty('No release yet.', `${repo.url}/releases/new`, 'Draft one on GitHub')]
+  const out: HTMLElement[] = []
+  if (latest !== null) {
+    out.push(
+      el(
+        'div',
+        { class: 'release-latest' },
+        icon('tag', { size: 14, class: 'release-mark' }),
+        link(latest.url, { class: 'release-tag', text: latest.tag, title: `${latest.tag} on GitHub` }),
+        latest.name !== latest.tag ? el('span', { class: 'release-name', text: latest.name, title: latest.name }) : null,
+        latest.prerelease ? el('span', { class: 'cx-chip', text: 'pre-release' }) : null,
+        timeAgo(latest.publishedAt, 'row-time'),
+      ),
+    )
+    const since = state.unreleased
+    if (since !== null && since.tag === latest.tag) {
+      out.push(
+        since.commits === 0
+          ? el('p', { class: 'release-since' }, icon('check', { size: 12 }), `${repo.defaultBranch} is where ${latest.tag} is.`)
+          : el('p', { class: 'release-since has-commits' }, icon('git-commit-horizontal', { size: 12 }), link(since.url, { text: `${num(since.commits)} commit${since.commits === 1 ? '' : 's'} on ${repo.defaultBranch}`, title: `What ${repo.defaultBranch} holds since ${latest.tag}, on GitHub` }), ` since ${latest.tag}`),
+      )
+    }
+  } else out.push(el('p', { class: 'card-empty', text: 'No release on GitHub.' }))
+  const draft = state.releases.find((release) => release.draft)
+  if (draft !== undefined) out.push(el('p', { class: 'release-draft' }, icon('pencil', { size: 12 }), 'a draft waits: ', link(draft.url, { text: draft.name, title: `The draft ${draft.name}, on GitHub` })))
+  if (state.packages.length > 0) out.push(el('ul', { class: 'release-packages' }, ...state.packages.map((pkg) => packageLine(pkg, latest))))
+  const earlier = published.filter((release) => release !== latest).slice(0, filters.compact ? 2 : 4)
+  if (earlier.length > 0) {
+    out.push(
+      el('div', { class: 'card-subhead', text: 'before' }),
+      el('ol', { class: 'release-list' }, ...earlier.map((release) => el('li', { class: 'release-row' }, link(release.url, { class: 'release-tag', text: release.tag }), release.prerelease ? el('span', { class: 'cx-chip', text: 'pre-release' }) : null, timeAgo(release.publishedAt, 'row-time')))),
+    )
+  }
+  return out
+}
+
+/** What one registry serves: its version, Bioconductor's builds as rings, and whether it is behind GitHub's latest release. */
+function packageLine(pkg: PackageInfo, latest: Release | null): HTMLElement {
+  const late = behind(latest, pkg)
+  return el(
+    'li',
+    { class: `release-package${late === null ? '' : ' is-behind'}` },
+    el('span', { class: 'release-registry', text: REGISTRY_NAMES[pkg.registry] }),
+    link(pkg.url, { class: 'release-version', text: pkg.version ?? '—', title: `${pkg.name} on ${REGISTRY_NAMES[pkg.registry]}` }),
+    pkg.build === null ? null : ring(BUILD_STATE[pkg.build.release], `release build: ${pkg.build.release}`),
+    pkg.devel === null ? null : el('span', { class: 'release-devel', title: 'Bioconductor devel' }, 'devel ', pkg.devel),
+    pkg.build === null ? null : ring(BUILD_STATE[pkg.build.devel], `devel build: ${pkg.build.devel}`),
+    late === null ? null : el('span', { class: 'release-behind' }, icon('hourglass', { size: 11 }), `behind ${late}`),
   )
 }
 
@@ -338,7 +499,7 @@ function actions(state: RepoState, filters: Filters): HTMLElement[] {
   const out: HTMLElement[] = []
 
   const going = state.runs.filter((run) => isMoving(run.state))
-  if (going.length > 0) out.push(el('ol', { class: 'run-list is-going' }, ...going.slice(0, 4).map((run) => goingRow(run))))
+  if (going.length > 0) out.push(el('ol', { class: 'run-list is-going' }, ...going.slice(0, 4).map((run) => goingRow(run, repo.key))))
 
   const flows = workflowRows(state)
   if (flows.length > 0) out.push(el('ol', { class: 'flow-list' }, ...flows.slice(0, filters.compact ? 4 : 8)))
@@ -349,14 +510,14 @@ function actions(state: RepoState, filters: Filters): HTMLElement[] {
     for (const run of elsewhere) if (!latestPerBranch.has(`${run.branch}\u0000${run.workflowId}`)) latestPerBranch.set(`${run.branch}\u0000${run.workflowId}`, run)
     const rows = [...latestPerBranch.values()].slice(0, filters.compact ? 2 : 4)
     if (rows.length > 0) {
-      out.push(el('div', { class: 'card-subhead', text: 'other branches' }), el('ol', { class: 'run-list' }, ...rows.map((run) => runRow(run))))
+      out.push(el('div', { class: 'card-subhead', text: 'other branches' }), el('ol', { class: 'run-list' }, ...rows.map((run) => runRow(run, repo.key))))
     }
   }
   if (out.length === 0) out.push(empty('No run yet.', `${repo.url}/actions`, 'Actions on GitHub'))
   return out
 }
 
-function goingRow(run: Run): HTMLElement {
+function goingRow(run: Run, repo: string): HTMLElement {
   const jobs = run.jobs
   const fraction = jobs === null || jobs.total === 0 ? null : jobs.done / jobs.total
   const bar = el('div', { class: `cx-progress run-progress${fraction === null ? ' cx-progress--indeterminate' : ''}`, attrs: { role: 'progressbar', 'aria-label': 'Jobs done' } }, el('div', { class: 'cx-progress__fill' }))
@@ -382,6 +543,7 @@ function goingRow(run: Run): HTMLElement {
       bar,
       el('span', { class: 'run-jobs', text: jobs === null ? 'reading jobs…' : `${jobs.done}/${jobs.total} jobs${jobs.failed > 0 ? `, ${jobs.failed} failed` : ''}` }),
     ),
+    el('span', { class: 'row-acts' }, actButton('cancel-run', 'square', `Cancel ${run.name} #${run.number}…`, { repo, run: String(run.id) })),
   )
 }
 
@@ -416,11 +578,17 @@ function workflowRows(state: RepoState): HTMLElement[] {
         ),
       ),
       latestRun === undefined ? el('span', { class: 'card-sub', text: 'no run on the default branch' }) : timeAgo(latestRun.createdAt, 'row-time'),
+      el(
+        'span',
+        { class: 'row-acts' },
+        latestRun?.state === 'failed' ? actButton('rerun-failed', 'rotate-ccw', `Re-run the failed jobs of ${name} #${latestRun.number}…`, { repo: repo.key, run: String(latestRun.id) }) : null,
+        flow === undefined ? null : actButton('dispatch', 'play', `Run ${name} by hand…`, { repo: repo.key, workflow: String(flow.id) }),
+      ),
     )
   })
 }
 
-function runRow(run: Run): HTMLElement {
+function runRow(run: Run, repo: string): HTMLElement {
   return el(
     'li',
     { class: 'run-row' },
@@ -428,6 +596,7 @@ function runRow(run: Run): HTMLElement {
     link(run.url, { class: 'run-name', text: run.name, title: run.title }),
     el('span', { class: 'branch-tag', text: run.branch, title: `${run.event} on ${run.branch}` }),
     timeAgo(run.updatedAt, 'row-time'),
+    run.state === 'failed' ? el('span', { class: 'row-acts' }, actButton('rerun-failed', 'rotate-ccw', `Re-run the failed jobs of ${run.name} #${run.number}…`, { repo, run: String(run.id) })) : null,
   )
 }
 
@@ -467,6 +636,8 @@ export function queueCard(kind: 'review' | 'elsewhere', list: Pull[], loaded: bo
 
 export interface MetaContext {
   selected: boolean
+  /** A member is selected: folded, the metarepo's card stands for it. */
+  holds: boolean
   draggable: boolean
   onFold(name: string, folded: boolean): void
   onRename(name: string): void
@@ -538,7 +709,7 @@ export function metaSummary(meta: Metarepo, members: RepoState[], context: MetaC
   return el(
     'article',
     {
-      class: `repo-card meta-card${context.selected ? ' is-selected' : ''}${context.compact ? ' is-compact' : ''}`,
+      class: `repo-card meta-card${context.selected ? ' is-selected' : ''}${context.holds ? ' holds-selection' : ''}${context.compact ? ' is-compact' : ''}`,
       attrs: { 'data-key': `meta:${meta.name}`, 'data-meta': meta.name, 'data-health': facts.worst, tabindex: '-1', 'aria-label': `Metarepo ${meta.name}, folded` },
     },
     el(

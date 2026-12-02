@@ -14,7 +14,7 @@
  * every change it sends after.
  */
 
-import type { Change, ConfigPatch, EngineStatus, Hooks, Inbox, Queues, RepoState, Snapshot } from '../model'
+import type { Action, ActionResult, Change, ConfigPatch, EngineStatus, Hooks, Inbox, Queues, RepoState, Snapshot } from '../model'
 import { DEFAULT_LAYOUT } from '../model'
 
 export interface EngineClient {
@@ -35,6 +35,12 @@ export interface EngineClient {
    * sends it back to every page as a `layout` change.
    */
   configure(patch: ConfigPatch): void
+  /**
+   * Do something on GitHub (SPECS §3.8) — re-run, cancel, start a workflow,
+   * mark read, approve, merge — or ask what a manual workflow needs. The page
+   * confirms first; the engine checks again, acts, and says what happened.
+   */
+  act(action: Action): Promise<ActionResult>
 }
 
 export const EMPTY_QUEUES: Queues = { review: [], elsewhere: [], loaded: false }

@@ -120,7 +120,7 @@ function branchList(state: RepoState): HTMLElement[] {
               el(
                 'div',
                 { class: 'tree-line' },
-                link(isDefault ? `${repo.url}/tree/${pathOf(branch.name)}` : `${repo.url}/compare/${pathOf(repo.defaultBranch)}...${pathOf(branch.name)}`, { class: 'tree-branch', text: branch.name }),
+                link(`${repo.url}/tree/${pathOf(branch.name)}`, { class: 'tree-branch', text: branch.name, title: `${repo.key} at ${branch.name}, on GitHub` }),
                 isDefault ? el('span', { class: 'cx-chip', text: 'default' }) : el('span', { class: 'tree-counts', title: `${branch.ahead ?? '?'} ahead of ${repo.defaultBranch}, ${branch.behind ?? '?'} behind` }, `↑${branch.ahead ?? '?'} ↓${branch.behind ?? '?'}`),
               ),
               head === undefined ? null : el('div', { class: 'tree-head' }, ring(head.checks), link(head.url, { class: 'tree-commit', text: head.headline, title: head.headline }), timeAgo(branch.date, 'row-time')),
@@ -230,7 +230,7 @@ export function triageColumn(snapshot: Snapshot): HTMLElement[] {
   const quietBranches: TriageRow[] = board.flatMap((state) =>
     state.branches
       .filter((branch) => branch.name !== state.repo.defaultBranch && (branch.ahead ?? 0) > 0 && at - Date.parse(branch.date) > QUIET_FOR && !branch.name.startsWith('dependabot/'))
-      .map((branch) => ({ repo: state.repo.key, title: branch.name, href: `${state.repo.url}/compare/${pathOf(state.repo.defaultBranch)}...${pathOf(branch.name)}`, state: null, when: branch.date, person: null, note: `↑${branch.ahead}` })),
+      .map((branch) => ({ repo: state.repo.key, title: branch.name, href: `${state.repo.url}/tree/${pathOf(branch.name)}`, state: null, when: branch.date, person: null, note: `↑${branch.ahead}` })),
   )
 
   // The registries: a Bioconductor build that fails, a release not served yet.

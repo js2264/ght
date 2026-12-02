@@ -61,16 +61,22 @@ describe('the window', () => {
     expect(document.querySelector('.repo-card[data-key="js2264/maraina_code"]')).toBeNull()
   })
 
-  it('switches views on c, p and a, and writes the view in the address', () => {
+  it('switches views on q, w and e, by their place, and writes the view in the address', () => {
     mount()
-    press('p')
+    press('w', 'KeyW')
     expect(document.querySelector('.view-title-text')?.textContent).toBe('Pull requests')
     expect(document.querySelector('.queue-card[data-queue="review"]')).not.toBeNull()
     expect(window.location.hash).toBe('#pulls')
-    press('a')
+    press('e', 'KeyE')
     expect(document.querySelector('.view-title-text')?.textContent).toBe('Actions')
-    press('c')
+    press('q', 'KeyQ')
     expect(document.querySelector('.view-title-text')?.textContent).toBe('Commits')
+    // On AZERTY the key where QWERTY has W types z: it is the same key.
+    press('z', 'KeyW')
+    expect(document.querySelector('.view-title-text')?.textContent).toBe('Pull requests')
+    // The old letters do nothing now.
+    press('c', 'KeyC')
+    expect(document.querySelector('.view-title-text')?.textContent).toBe('Pull requests')
   })
 
   it('opens the drawer on the backslash, by owner, and closes it on Escape', () => {
@@ -148,13 +154,184 @@ describe('the window', () => {
     expect(drawer?.classList.contains('collapsed')).toBe(true)
     expect(document.querySelector('.repo-card.is-selected')?.getAttribute('data-key')).toBe('js2264/chromosomix')
     expect(columnTitle('panel-right-4')).toBe('js2264/chromosomix')
+    // The selection is drawn by the others stepping back; let go, nothing steps back and nothing keeps a mark.
+    expect(document.querySelector('.board')?.classList.contains('has-selection')).toBe(true)
     press('Escape')
     expect(document.querySelector('.repo-card.is-selected')).toBeNull()
+    expect(document.querySelector('.board')?.classList.contains('has-selection')).toBe(false)
+    expect(document.activeElement?.closest('.repo-card, .meta-frame') ?? null).toBeNull()
+  })
+
+  it('draws a card again as soon as another branch is picked, while its dropdown still has the keyboard', async () => {
+    mount()
+    const node = card('js2264/chromosomix')
+    const select = node?.querySelector<HTMLSelectElement>('.branch-select')
+    expect(select).not.toBeNull()
+    const other = [...(select?.options ?? [])].map((option) => option.value).find((value) => value !== select?.value) ?? ''
+    expect(other).not.toBe('')
+    select?.focus()
+    expect(document.activeElement).toBe(select)
+    if (select !== null && select !== undefined) select.value = other
+    select?.dispatchEvent(new Event('change', { bubbles: true }))
+    await frame()
+    const link = card('js2264/chromosomix')?.querySelector<HTMLAnchorElement>('.card-toolbar .card-out')
+    expect(link?.getAttribute('href')).toContain(`/commits/${other}`)
+    expect(document.activeElement).toBe(select)
+  })
+
+  it('narrows a view to the repositories published on the registries lit, several at once', async () => {
+    const { engine } = mount()
+    const on = (registry: string): Set<string> => new Set(engine.snapshot().repos.filter((state) => state.packages.some((pkg) => pkg.registry === registry)).map((state) => state.repo.key))
+    const shown = (): string[] => [...document.querySelectorAll<HTMLElement>('.board .repo-card[data-key]:not(.meta-card)')].map((node) => node.dataset['key'] ?? '')
+    const toggle = (registry: string): HTMLButtonElement | null => document.querySelector<HTMLButtonElement>(`[data-morph="registry-${registry}"]`)
+    toggle('pypi')?.click()
+    await frame()
+    expect(toggle('pypi')?.getAttribute('aria-pressed')).toBe('true')
+    expect(shown().length).toBeGreaterThan(0)
+    for (const key of shown()) expect(on('pypi').has(key)).toBe(true)
+    // A second one adds its repositories to the first's.
+    toggle('bioconductor')?.click()
+    await frame()
+    const both = new Set([...on('pypi'), ...on('bioconductor')])
+    for (const key of shown()) expect(both.has(key)).toBe(true)
+    expect(shown().some((key) => on('bioconductor').has(key) && !on('pypi').has(key))).toBe(true)
+    toggle('pypi')?.click()
+    toggle('bioconductor')?.click()
+    await frame()
+    expect(toggle('pypi')?.getAttribute('aria-pressed')).toBe('false')
+  })
+
+  it('lets a card be dragged in any order: the drag brings your order back', async () => {
+    mount()
+    const sort = document.querySelector<HTMLSelectElement>('.view-sort')
+    if (sort !== null) sort.value = 'activity'
+    sort?.dispatchEvent(new Event('change', { bubbles: true }))
+    await frame()
+    const grip = card('koszullab/metaTOR')?.querySelector<HTMLElement>('.card-grip')
+    expect(grip?.getAttribute('draggable')).toBe('true')
+    if (grip !== null && grip !== undefined) drag('dragstart', grip)
+    await frame()
+    expect(document.querySelector<HTMLSelectElement>('.view-sort')?.value).toBe('manual')
+    // Entering the board as a card is dragged is taken, so the drag is never refused.
+    const entering = new MouseEvent('dragenter', { bubbles: true, cancelable: true })
+    card('js2264/metacooler')?.dispatchEvent(entering)
+    expect(entering.defaultPrevented).toBe(true)
+    drag('dragend', document.querySelector('.board') as Element)
+  })
+
+  it('merges a pull request only once its confirmation is pressed, the methods its repository allows offered', async () => {
+    const { engine } = mount()
+    press('w', 'KeyW')
+    await frame()
+    const state = engine.snapshot().repos.find((each) => each.pulls.some((pull) => !pull.draft && pull.mergeable !== false && !pull.author.bot))!
+    const pull = state.pulls.find((each) => !each.draft && each.mergeable !== false && !each.author.bot)!
+    const button = document.querySelector<HTMLButtonElement>(`[data-act="merge"][data-repo="${state.repo.key}"][data-pull="${pull.number}"]`)
+    expect(button).not.toBeNull()
+    button?.click()
+    await frame()
+    const dialog = document.querySelector('.modal-confirm')
+    expect(dialog?.querySelector('.modal-title')?.textContent).toBe(`Merge #${pull.number}?`)
+    const methods = [...(dialog?.querySelectorAll<HTMLInputElement>('input[name="merge-method"]') ?? [])].map((radio) => radio.value)
+    expect(methods).toEqual(state.info?.mergeMethods)
+    // Nothing happened yet: the pull request is still open.
+    expect(engine.snapshot().repos.find((each) => each.repo.key === state.repo.key)?.pulls.some((each) => each.number === pull.number)).toBe(true)
+    ;[...(dialog?.querySelectorAll<HTMLButtonElement>('.settings-actions .btn') ?? [])].find((each) => each.textContent === 'merge')?.click()
+    await frame()
+    await frame()
+    const after = engine.snapshot().repos.find((each) => each.repo.key === state.repo.key)!
+    expect(after.pulls.some((each) => each.number === pull.number)).toBe(false)
+    expect(after.closed[0]).toMatchObject({ number: pull.number, state: 'merged' })
+    expect(document.querySelector('.modal-confirm')).toBeNull()
+    expect(document.querySelector('.toast.is-done .toast-text')?.textContent).toMatch(new RegExp(`#${pull.number} is merged`))
+    document.querySelectorAll('.toasts').forEach((node) => node.remove())
+  })
+
+  it('starts a manual workflow with the inputs its file asks for, and says why one cannot be started', async () => {
+    const { engine } = mount()
+    press('e', 'KeyE')
+    await frame()
+    const state = engine.snapshot().repos.find((each) => each.workflows.some((flow) => /release/i.test(flow.name)))!
+    const flow = state.workflows.find((each) => /release/i.test(each.name))!
+    document.querySelector<HTMLButtonElement>(`[data-act="dispatch"][data-repo="${state.repo.key}"][data-workflow="${flow.id}"]`)?.click()
+    await frame()
+    await frame()
+    const dialog = document.querySelector('.modal-confirm')
+    expect(dialog?.querySelector('input[aria-label="version"]')).not.toBeNull()
+    const run = [...(dialog?.querySelectorAll<HTMLButtonElement>('.settings-actions .btn') ?? [])].find((each) => each.textContent === 'run workflow')
+    run?.click()
+    await frame()
+    // The version is required: nothing is started without it.
+    expect(dialog?.querySelector('.confirm-note')?.textContent).toBe('version is required.')
+    const version = dialog?.querySelector<HTMLInputElement>('input[aria-label="version"]')
+    if (version !== null && version !== undefined) version.value = '1.5.0'
+    run?.click()
+    await frame()
+    await frame()
+    const runs = engine.snapshot().repos.find((each) => each.repo.key === state.repo.key)!.runs
+    expect(runs[0]).toMatchObject({ workflowId: flow.id, event: 'workflow_dispatch', state: 'queued', branch: state.repo.defaultBranch })
+    document.querySelectorAll('.modal-backdrop, .toasts').forEach((node) => node.remove())
+    // A workflow without workflow_dispatch: the dialog says so, and offers nothing to press.
+    const checks = engine.snapshot().repos.flatMap((each) => each.workflows.map((one) => ({ repo: each.repo.key, one }))).find(({ one }) => /test|ci/i.test(one.name))!
+    document.querySelector<HTMLButtonElement>(`[data-act="dispatch"][data-repo="${checks.repo}"][data-workflow="${checks.one.id}"]`)?.click()
+    await frame()
+    await frame()
+    expect(document.querySelector('.modal-confirm .confirm-note.is-problem')?.textContent).toMatch(/cannot be started by hand/)
+    expect([...document.querySelectorAll<HTMLButtonElement>('.modal-confirm .settings-actions .btn')].find((each) => each.textContent === 'run workflow')?.hasAttribute('disabled')).toBe(true)
+  })
+
+  it('marks a notification read on a second click of its mark, and all of them after a confirmation', async () => {
+    const { engine } = mount()
+    press('n')
+    await frame()
+    const first = engine.snapshot().inbox.notices[0]!
+    const mark = (): HTMLButtonElement | null => document.querySelector<HTMLButtonElement>(`[data-act="mark-read"][data-thread="${first.id}"]`)
+    mark()?.click()
+    await frame()
+    expect(mark()?.classList.contains('is-armed')).toBe(true)
+    expect(engine.snapshot().inbox.notices.some((notice) => notice.id === first.id)).toBe(true)
+    mark()?.click()
+    await frame()
+    await frame()
+    expect(engine.snapshot().inbox.notices.some((notice) => notice.id === first.id)).toBe(false)
+    document.querySelector<HTMLButtonElement>('[data-act="mark-all-read"]')?.click()
+    await frame()
+    ;[...document.querySelectorAll<HTMLButtonElement>('.modal-confirm .settings-actions .btn')].find((each) => each.textContent === 'mark all read')?.click()
+    await frame()
+    await frame()
+    expect(engine.snapshot().inbox.notices).toEqual([])
+    document.querySelectorAll('.toasts').forEach((node) => node.remove())
+  })
+
+  it('says how many of a commit’s checks are fine, and lists them when its ring is pointed at', async () => {
+    const { engine } = mount()
+    const state = engine.snapshot().repos.find((each) => each.repo.key === 'koszullab/metaTOR')!
+    const head = state.branches.find((branch) => branch.name === state.repo.defaultBranch)!.commits[0]!
+    const mark = card('koszullab/metaTOR')?.querySelector<HTMLElement>(`.checks-mark[data-checks-sha="${head.sha}"]`)
+    expect(mark?.querySelector('.check-count')?.textContent).toBe(`${head.counts?.ok}/${head.counts?.total}`)
+    mark?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    await new Promise((resolve) => setTimeout(resolve, 320))
+    await frame()
+    const shown = document.querySelector<HTMLElement>('.checks-card:not([hidden])')
+    expect(shown?.querySelector('.checks-card-head')?.textContent).toMatch(new RegExp(`^${head.counts?.ok} of ${head.counts?.total} checks fine`))
+    expect(shown?.querySelectorAll('.checks-card-row').length).toBe(head.counts?.total)
+    // A failure is drawn as its own shape, and said in its word.
+    expect([...(shown?.querySelectorAll('.checks-card-word') ?? [])].map((node) => node.textContent)).toContain(head.checks === 'failed' ? 'failed' : 'passed')
+    press('Escape')
+    expect(document.querySelector('.checks-card:not([hidden])')).toBeNull()
+    document.querySelectorAll('.checks-card').forEach((node) => node.remove())
+  })
+
+  it('names every branch with a link to the repository at that branch', () => {
+    mount()
+    const chips = [...document.querySelectorAll<HTMLAnchorElement>('.branch-chip')]
+    expect(chips.length).toBeGreaterThan(0)
+    for (const chip of chips) expect(chip.href).toMatch(/^https:\/\/github\.com\/[^/]+\/[^/]+\/tree\//)
+    expect(document.querySelector('a[href*="/compare/"]')).toBeNull()
   })
 
   it('greys the recently closed pull requests, and leaves them out with only open', () => {
     mount()
-    press('p')
+    press('w', 'KeyW')
     expect(document.querySelectorAll('.pull-list.is-closed .pull-row.is-closed').length).toBeGreaterThan(0)
     const toggle = document.querySelector<HTMLButtonElement>('[data-morph="toggle-open"]')
     expect(toggle?.getAttribute('aria-pressed')).toBe('false')
@@ -163,12 +340,56 @@ describe('the window', () => {
     expect(document.querySelector('[data-morph="toggle-open"]')?.getAttribute('aria-pressed')).toBe('true')
   })
 
-  it('turns the refresh mark on r and on its button', () => {
+  it('turns the refresh mark on ⌘R (Ctrl+R here) and on its button; r is the issues', () => {
     mount()
     const button = document.querySelector<HTMLButtonElement>('.view-refresh')
     expect(button?.classList.contains('is-spinning')).toBe(false)
-    press('r')
+    const chord = new KeyboardEvent('keydown', { key: 'r', code: 'KeyR', ctrlKey: true, bubbles: true, cancelable: true })
+    window.dispatchEvent(chord)
     expect(button?.classList.contains('is-spinning')).toBe(true)
+    // Taken from the browser, which would reload the page.
+    expect(chord.defaultPrevented).toBe(true)
+    press('r', 'KeyR')
+    expect(document.querySelector('.view-title-text')?.textContent).toBe('Issues')
+    press('t', 'KeyT')
+    expect(document.querySelector('.view-title-text')?.textContent).toBe('Releases')
+    expect(window.location.hash).toBe('#releases')
+  })
+
+  it('lists each repository’s open issues, and the recently closed greyed with their word', async () => {
+    const { engine } = mount()
+    press('r', 'KeyR')
+    await frame()
+    const withIssues = engine.snapshot().repos.filter((state) => state.issues.length > 0)
+    expect(withIssues.length).toBeGreaterThan(0)
+    const first = withIssues[0]!
+    const rows = card(first.repo.key)?.querySelectorAll('.issue-row:not(.is-closed)') ?? []
+    expect(rows.length).toBe(Math.min(6, first.issues.length))
+    for (const anchor of document.querySelectorAll<HTMLAnchorElement>('.issue-row .pull-title')) expect(anchor.href).toMatch(/^https:\/\/github\.com\/[^/]+\/[^/]+\/issues\/\d+$/)
+    const closed = document.querySelector('.issue-row.is-closed .pill-closed')?.textContent
+    expect(['completed', 'not planned', 'duplicate']).toContain(closed)
+    // Only open: the closed ones go.
+    document.querySelector<HTMLButtonElement>('[data-morph="toggle-open"]')?.click()
+    await frame()
+    expect(document.querySelector('.issue-row.is-closed')).toBeNull()
+  })
+
+  it('says each repository’s latest release, the commits since, and the registries behind it', async () => {
+    const { engine } = mount()
+    press('t', 'KeyT')
+    await frame()
+    const released = engine.snapshot().repos.find((state) => state.releases.length > 0 && (state.unreleased?.commits ?? 0) > 0)
+    expect(released).toBeDefined()
+    const node = card(released!.repo.key)
+    expect(node?.querySelector('.release-latest .release-tag')?.textContent).toBe(released!.releases[0]!.tag)
+    expect(node?.querySelector('.release-since.has-commits a')?.textContent).toMatch(/^\d+ commits? on /)
+    // Unreleased commits only: what has nothing since its release goes.
+    document.querySelector<HTMLButtonElement>('[data-morph="toggle-unreleased"]')?.click()
+    await frame()
+    for (const each of document.querySelectorAll<HTMLElement>('.board .repo-card[data-key]:not(.meta-card)')) {
+      const state = engine.snapshot().repos.find((candidate) => candidate.repo.key === each.dataset['key'])
+      expect((state?.unreleased?.commits ?? 0) > 0).toBe(true)
+    }
   })
 
   it('lists what needs you in Triage, and every repository on the board in Health', async () => {
@@ -210,7 +431,7 @@ describe('the window', () => {
     await frame()
     const order = engine.snapshot().layout.order
     expect(order.indexOf('koszullab/metaTOR')).toBe(order.indexOf('meta:HiCverse') + 1)
-    press('a')
+    press('e', 'KeyE')
     const keys = [...document.querySelectorAll('.board > [data-key]')].map((node) => node.getAttribute('data-key'))
     expect(keys.indexOf('koszullab/metaTOR')).toBeGreaterThan(keys.indexOf('meta:HiCverse'))
   })
@@ -335,7 +556,7 @@ describe('the window', () => {
     document.querySelector<HTMLButtonElement>('.modal-panel .btn-close')?.click()
     press('?')
     const keys = [...document.querySelectorAll('.shortcuts-list kbd')].map((node) => node.textContent)
-    expect(keys).toEqual(expect.arrayContaining(['c', 'p', 'a', '\\', '1', '2', '3', '4']))
+    expect(keys).toEqual(expect.arrayContaining(['q', 'w', 'e', '\\', '1', '2', '3', '4']))
   })
 
   it('opens the inbox on n, picks a repository from it, and Escape puts it down before it lets go of anything', async () => {

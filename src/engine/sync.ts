@@ -20,14 +20,16 @@
  * right; the view rebuilds one card.
  */
 
-import type { Budget, Change, ConfigPatch, EngineStatus, Graph, GraphBranch, HookRepo, Hooks, Layout, PackageInfo, Person, Pull, Queues, Repo, RepoState, Snapshot } from '../model'
+import type { Action, ActionResult, Budget, Change, ConfigPatch, EngineStatus, Graph, GraphBranch, HookRepo, Hooks, Layout, PackageInfo, Person, Pull, Queues, Repo, RepoState, Snapshot } from '../model'
 import { REPO_KEY, activityOf, emptyState, repoKey } from '../model'
 import { isOnBoard, normalizeLayout } from '../layout'
 import { NO_HOOKS, applyChange, emptySnapshot, type EngineClient } from './client'
 import { GitHub, GitHubError, type Resource } from './github'
 import type { HistoryStore } from './history'
 import { MAX_HOOKS, hookNews, type Forwarder } from './hooks'
-import { INFO_QUERY, PULLS_QUERY, REFS_QUERY, graphBranches, graphInfo, graphPulls, restJobs, restNotices, restPerson, restRepo, restRuns, restWorkflows, searchPull } from './map'
+import { checkAction } from './actions'
+import { WORKFLOW_FILE_QUERY, dispatchInputs } from './workflows'
+import { CHECKS_QUERY, INFO_QUERY, PULLS_QUERY, REFS_QUERY, UNRELEASED_QUERY, graphChecks, graphBranches, graphInfo, graphPulls, graphUnreleased, restIssues, restJobs, restNotices, restPerson, restReleases, restRepo, restRuns, restWorkflows, searchPull } from './map'
 import { Registries } from './registries'
 import { drawsRef, judgeBranches, maskSignature } from '../branches'
 import { budgetFactor, nextDue, tierOf, type Part } from './schedule'
@@ -60,6 +62,10 @@ export interface EngineOptions {
   registries?: Registries
   /** Webhook forwarding (SPECS §3.7); none, and every change waits for its poll. */
   hooks?: Forwarder
+  /** Running in a browser tab, signed in with a token (SPECS §2.3): requests a cross-origin preflight lets through. */
+  browser?: boolean
+  /** Why this engine forwards no webhooks, when it cannot: said where the configuration asks for some. */
+  hooksAbsent?: string
 }
 
 const SECOND = 1000
@@ -71,7 +77,7 @@ const INBOX_EVERY = MINUTE
 /** An inbox GitHub would not show is asked for again this much later. */
 const INBOX_REFUSED = 10 * MINUTE
 const CONCURRENCY = 4
-const PARTS: Part[] = ['branches', 'pulls', 'runs', 'jobs', 'workflows']
+const PARTS: Part[] = ['branches', 'pulls', 'runs', 'jobs', 'workflows', 'issues', 'releases']
 const BRANCHES = 12
 const HISTORY = 10
 const HOUR = 60 * MINUTE
@@ -121,6 +127,8 @@ export class GitHubEngine implements EngineClient {
   private queuesAt = 0
   private inboxAt = 0
   private inboxEvery = INBOX_EVERY
+  /** What each repository's commits since its latest release were last counted against: the tag and the default branch's head. */
+  private readonly compared = new Map<string, string>()
   /** Repositories whose info a webhook said moved (a release, a tag): read again whether or not they were pushed to. */
   private readonly infoOwed = new Set<string>()
   /** Whether webhooks can be forwarded here: unknown until asked, then `null` or why not. */
@@ -137,7 +145,7 @@ export class GitHubEngine implements EngineClient {
   private readonly trouble = { signedOut: '', offline: '', rate: '', budget: '', owners: '' }
 
   constructor(private readonly options: EngineOptions) {
-    this.github = new GitHub({ token: options.token, ...(options.fetch === undefined ? {} : { fetch: options.fetch }), onRate: (resource, budget) => this.onRate(resource, budget) })
+    this.github = new GitHub({ token: options.token, browser: options.browser === true, ...(options.fetch === undefined ? {} : { fetch: options.fetch }), onRate: (resource, budget) => this.onRate(resource, budget) })
     this.registries = options.registries ?? new Registries(options.fetch === undefined ? {} : { fetch: options.fetch })
     const empty = emptySnapshot('github')
     this.state = {
@@ -235,6 +243,97 @@ export class GitHubEngine implements EngineClient {
     if (key !== null) for (const part of ['runs', 'jobs'] as Part[]) this.last.set(id(key, part), 0)
     this.setStatus({})
     if (moved) this.followGraph(true)
+  }
+
+  // ---- the actions (SPECS §3.8) -----------------------------------------------
+
+  /**
+   * Do what the page asked, once it was confirmed there: checked here first
+   * (src/engine/actions.ts), whatever the page checked; then one request to
+   * GitHub; then the parts it moved are polled at once. What the cards say
+   * comes from GitHub, as ever, never from the action.
+   */
+  async act(value: unknown): Promise<ActionResult> {
+    const action = checkAction(value, (key) => this.get(key) !== undefined)
+    if (typeof action === 'string') return { ok: false, message: action }
+    try {
+      return await this.perform(action)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      this.options.log?.(`${action.kind}: ${message}`)
+      return { ok: false, message: `GitHub said no: ${message}` }
+    }
+  }
+
+  private async perform(action: Action): Promise<ActionResult> {
+    // A part polled now, or once GitHub has had a moment to act.
+    const poll = (key: string, part: Part, after = 0): void => {
+      if (after === 0) this.last.set(id(key, part), 0)
+      else setTimeout(() => this.last.set(id(key, part), 0), after)
+    }
+    switch (action.kind) {
+      case 'rerun-failed':
+      case 'cancel-run': {
+        const run = this.get(action.repo)?.runs.find((each) => each.id === action.run)
+        const name = run === undefined ? `Run ${action.run}` : `${run.name} #${run.number}`
+        await this.github.write('POST', `/repos/${action.repo}/actions/runs/${action.run}/${action.kind === 'cancel-run' ? 'cancel' : 'rerun-failed-jobs'}`)
+        poll(action.repo, 'runs')
+        poll(action.repo, 'runs', 4000)
+        return { ok: true, message: action.kind === 'cancel-run' ? `${name} is being cancelled.` : `The failed jobs of ${name} are running again.` }
+      }
+      case 'checks': {
+        // A question, not an action: a commit's checks, for the hover over its ring.
+        const [owner, name] = action.repo.split('/')
+        return { ok: true, message: '', checks: graphChecks(await this.github.graphql<unknown>(CHECKS_QUERY, { owner, name, oid: action.sha })) }
+      }
+      case 'workflow-inputs': {
+        const flow = this.get(action.repo)?.workflows.find((each) => each.id === action.workflow)
+        if (flow === undefined) return { ok: false, message: 'ght does not know that workflow.' }
+        const [owner, name] = action.repo.split('/')
+        const data = (await this.github.graphql<{ repository?: { object?: { text?: unknown } | null } | null }>(WORKFLOW_FILE_QUERY, { owner, name, expression: `HEAD:${flow.path}` })) ?? {}
+        const text = data.repository?.object?.text
+        if (typeof text !== 'string') return { ok: false, message: `${flow.path} could not be read on the default branch.` }
+        const inputs = dispatchInputs(text)
+        return inputs === null ? { ok: false, message: `${flow.name} cannot be started by hand: its file has no workflow_dispatch.` } : { ok: true, message: '', inputs }
+      }
+      case 'dispatch': {
+        const flow = this.get(action.repo)?.workflows.find((each) => each.id === action.workflow)
+        await this.github.write('POST', `/repos/${action.repo}/actions/workflows/${action.workflow}/dispatches`, { ref: action.ref, inputs: action.inputs })
+        // The run is made a moment after GitHub answers.
+        poll(action.repo, 'runs', 3000)
+        poll(action.repo, 'runs', 10_000)
+        return { ok: true, message: `${flow?.name ?? 'The workflow'} is starting on ${action.ref}.` }
+      }
+      case 'mark-read': {
+        await this.github.write('PATCH', `/notifications/threads/${action.thread}`)
+        const inbox = this.state.inbox
+        this.publish({ type: 'inbox', inbox: { ...inbox, notices: inbox.notices.filter((notice) => notice.id !== action.thread) } })
+        return { ok: true, message: 'Marked read.' }
+      }
+      case 'mark-all-read': {
+        await this.github.write('PUT', '/notifications', { last_read_at: new Date().toISOString(), read: true })
+        this.publish({ type: 'inbox', inbox: { ...this.state.inbox, notices: [], more: false } })
+        setTimeout(() => {
+          this.inboxAt = 0
+        }, 5000)
+        return { ok: true, message: 'Every notification is marked read.' }
+      }
+      case 'approve': {
+        await this.github.write('POST', `/repos/${action.repo}/pulls/${action.pull}/reviews`, action.body.trim() === '' ? { event: 'APPROVE' } : { event: 'APPROVE', body: action.body })
+        this.stale.pulls.add(action.repo)
+        poll(action.repo, 'pulls')
+        return { ok: true, message: `#${action.pull} is approved.` }
+      }
+      case 'merge': {
+        await this.github.write('PUT', `/repos/${action.repo}/pulls/${action.pull}/merge`, { merge_method: action.method })
+        this.stale.pulls.add(action.repo)
+        this.stale.branches.add(action.repo)
+        poll(action.repo, 'pulls')
+        poll(action.repo, 'branches')
+        poll(action.repo, 'runs', 3000)
+        return { ok: true, message: `#${action.pull} is merged${action.method === 'squash' ? ', squashed' : action.method === 'rebase' ? ', rebased' : ''}.` }
+      }
+    }
   }
 
   // ---- publishing -----------------------------------------------------------
@@ -384,6 +483,8 @@ export class GitHubEngine implements EngineClient {
       else if (part === 'runs') await this.runs(key)
       else if (part === 'jobs') await this.jobs(key)
       else if (part === 'info') await this.info(key)
+      else if (part === 'issues') await this.issues(key)
+      else if (part === 'releases') await this.releases(key)
       else await this.workflows(key)
       this.synced()
       // The info is read again on the next push, not on a clock: only a
@@ -444,20 +545,22 @@ export class GitHubEngine implements EngineClient {
     // A repository that refuses one part — Actions turned off, a branch list on
     // an empty repository — says so on its card, and is asked again on its
     // tier's clock like everything else.
-    const words = { branches: 'The branches', pulls: 'The pull requests', runs: 'The runs', jobs: 'The jobs', workflows: 'The workflows', discovery: '', queues: '', inbox: '' }[part]
+    const words = { ...PART_WORDS, discovery: '', queues: '', inbox: '' }[part]
     this.update(key, (state) => ({
       ...state,
       loaded: {
         branches: state.loaded.branches || part === 'branches',
         pulls: state.loaded.pulls || part === 'pulls',
         runs: state.loaded.runs || part === 'runs' || part === 'workflows',
+        issues: state.loaded.issues || part === 'issues',
+        releases: state.loaded.releases || part === 'releases',
       },
       problems: [...state.problems.filter((line) => !line.startsWith(words)), `${words} could not be read: ${problem.message}`],
     }))
   }
 
   private clearProblem(key: string, part: Part): void {
-    const words = { branches: 'The branches', pulls: 'The pull requests', runs: 'The runs', jobs: 'The jobs', workflows: 'The workflows' }[part]
+    const words = PART_WORDS[part]
     const state = this.get(key)
     if (state === undefined || !state.problems.some((line) => line.startsWith(words))) return
     this.update(key, (current) => ({ ...current, problems: current.problems.filter((line) => !line.startsWith(words)) }))
@@ -607,7 +710,7 @@ export class GitHubEngine implements EngineClient {
       return
     }
     if (forwarder === undefined) {
-      set({ state: 'unavailable', message: 'This engine forwards no webhooks.', repos: [] })
+      set({ state: 'unavailable', message: this.options.hooksAbsent ?? 'This engine forwards no webhooks.', repos: [] })
       return
     }
     if (this.hookReason === undefined) {
@@ -701,6 +804,9 @@ export class GitHubEngine implements EngineClient {
     }))
     // The branches moved: the selected repository's history is fetched again.
     if (key === this.focused && state.loaded.branches) this.followGraph(false)
+    // The default branch moved: what it holds since the latest release is counted again.
+    const head = (list: typeof branches): string | undefined => list.find((branch) => branch.name === state.repo.defaultBranch)?.sha
+    if (state.loaded.releases && head(branches) !== head(state.branches)) this.last.set(id(key, 'releases'), 0)
   }
 
   private async pulls(key: string): Promise<void> {
@@ -717,6 +823,58 @@ export class GitHubEngine implements EngineClient {
     this.update(key, (current) => ({ ...current, pulls: open, closed, loaded: { ...current.loaded, pulls: true } }))
     // A pull request opened or closed: its head joins or leaves the history.
     if (key === this.focused && state.loaded.pulls && heads(open) !== heads(state.pulls)) this.followGraph(false)
+  }
+
+  /**
+   * Open issues, and the few closed most recently (SPECS §5.6): two
+   * conditional lists, free when nothing moved. GitHub lists pull requests as
+   * issues too; they are left out. A repository with issues turned off has
+   * none, which is a state, not a fault.
+   */
+  private async issues(key: string): Promise<void> {
+    const state = this.get(key)
+    if (state === undefined) return
+    let open: { data: unknown; changed: boolean }
+    let closed: { data: unknown; changed: boolean }
+    try {
+      open = await this.github.get<unknown>(`/repos/${key}/issues?state=open&per_page=50&sort=updated&direction=desc`)
+      closed = await this.github.get<unknown>(`/repos/${key}/issues?state=closed&per_page=10&sort=updated&direction=desc`)
+    } catch (error) {
+      if (error instanceof GitHubError && (error.status === 410 || error.status === 404)) {
+        this.update(key, (current) => ({ ...current, issues: [], closedIssues: [], loaded: { ...current.loaded, issues: true } }))
+        return
+      }
+      throw error
+    }
+    if (!open.changed && !closed.changed && state.loaded.issues) return
+    this.update(key, (current) => ({ ...current, issues: restIssues(open.data, key), closedIssues: restIssues(closed.data, key).slice(0, 6), loaded: { ...current.loaded, issues: true } }))
+  }
+
+  /**
+   * The latest releases, conditional like every list (SPECS §5.7); and what
+   * the default branch holds since the latest published one — one small
+   * GraphQL comparison, sent again only when that release or the branch's
+   * head moved.
+   */
+  private async releases(key: string): Promise<void> {
+    const state = this.get(key)
+    if (state === undefined) return
+    const answer = await this.github.get<unknown>(`/repos/${key}/releases?per_page=6`)
+    const releases = answer.changed || !state.loaded.releases ? restReleases(answer.data, state.repo.url) : state.releases
+    const latest = releases.find((release) => !release.draft && !release.prerelease) ?? releases.find((release) => !release.draft) ?? null
+    let unreleased = state.unreleased
+    if (latest === null) unreleased = null
+    else {
+      const head = this.get(key)?.branches.find((branch) => branch.name === state.repo.defaultBranch)?.sha ?? ''
+      const mark = `${latest.tag}@${head}`
+      if (this.compared.get(key) !== mark) {
+        const [owner, name] = key.split('/')
+        unreleased = graphUnreleased(await this.github.graphql<unknown>(UNRELEASED_QUERY, { owner, name, tag: `refs/tags/${latest.tag}`, head: state.repo.defaultBranch }), state.repo.url, latest.tag, state.repo.defaultBranch)
+        this.compared.set(key, mark)
+      }
+    }
+    if (!answer.changed && state.loaded.releases && JSON.stringify(unreleased) === JSON.stringify(state.unreleased)) return
+    this.update(key, (current) => ({ ...current, releases, unreleased, loaded: { ...current.loaded, releases: true } }))
   }
 
   /** What GitHub says beyond the activity, and which packages the files name (SPECS §3.2, §3.5). */
@@ -911,4 +1069,15 @@ export function parseRepoKey(text: string): string | null {
 function hookLimit(config: Config): number {
   const limit = config.webhooks ?? 0
   return Number.isInteger(limit) ? Math.min(MAX_HOOKS, Math.max(0, limit)) : 0
+}
+
+/** How a card says which part could not be read. */
+const PART_WORDS: Record<Part, string> = {
+  branches: 'The branches',
+  pulls: 'The pull requests',
+  runs: 'The runs',
+  jobs: 'The jobs',
+  workflows: 'The workflows',
+  issues: 'The issues',
+  releases: 'The releases',
 }

@@ -17,12 +17,12 @@ import type { EngineClient } from '../engine/client'
 import type { Change, ConfigPatch, Layout, RepoState, Snapshot } from '../model'
 import { dissolve, fold, group, isMetaKey, join, leave, members, metaName, metarepoOf } from '../layout'
 import { Board } from '../ui/board/Board'
-import type { View } from '../ui/board/filters'
+import { VIEWS as VIEW_NAMES, type View } from '../ui/board/filters'
 import { KEYS, type Command } from '../ui/commands'
 import { HEALTH_SORT_KEY, healthColumn, metaColumn, metaTreeColumn, readHealthSort, treeColumn, triageColumn, type HealthSort } from '../ui/columns'
 import { repositoryColumn } from '../ui/repository'
 import { resetBranches, showAllBranches, toggleBranch } from '../branches'
-import { el, isTypingTarget, link, writePref } from '../ui/dom'
+import { button, el, isTypingTarget, link, writePref } from '../ui/dom'
 import { Drawer } from '../ui/Drawer'
 import { icon, iconButton, type IconName } from '../ui/icons'
 import { keyCap, keyLabel, matchesKeys, withKey } from '../ui/keys'
@@ -31,6 +31,10 @@ import { openPalette, openShortcuts, type PaletteItem } from '../ui/Palette'
 import { openSettings } from '../ui/Settings'
 import { LEFT_1, LEFT_2, RIGHT_3, RIGHT_4, SidePanel } from '../ui/SidePanel'
 import { StatusBar } from '../ui/StatusBar'
+import { confirmApprove, confirmCancel, confirmMarkAllRead, confirmMerge, confirmRerun, openDispatch, type Actor } from '../ui/confirm'
+import { toast } from '../ui/toast'
+import { openSignIn, signOut } from '../ui/SignIn'
+import { ChecksCard } from '../ui/checksCard'
 import { ThemeToggle } from '../ui/ThemeToggle'
 import { versionPicker } from '../ui/VersionPicker'
 import { REPO_URL, TARGET, buildLine } from '../version'
@@ -39,6 +43,8 @@ const VIEWS: Array<{ view: View; title: string; short: string; icon: IconName; k
   { view: 'commits', title: 'Commits', short: 'Commits', icon: 'git-commit-horizontal', keys: KEYS.commits },
   { view: 'pulls', title: 'Pull requests', short: 'PRs', icon: 'git-pull-request', keys: KEYS.pulls },
   { view: 'actions', title: 'Actions', short: 'Actions', icon: 'circle-play', keys: KEYS.actions },
+  { view: 'issues', title: 'Issues', short: 'Issues', icon: 'circle-dot', keys: KEYS.issues },
+  { view: 'releases', title: 'Releases', short: 'Releases', icon: 'tag', keys: KEYS.releases },
 ]
 
 /** One segment of the hash, read back; a segment that is not well encoded is taken as it stands. */
@@ -52,7 +58,7 @@ function decodePart(part: string): string {
 
 function readHash(): { view: View; key: string | null } {
   const [view, ...rest] = window.location.hash.replace(/^#\/?/, '').split('/').map(decodePart)
-  const known: View = view === 'pulls' || view === 'actions' ? view : 'commits'
+  const known: View = VIEW_NAMES.includes(view as View) ? (view as View) : 'commits'
   const tail = rest.join('/')
   if (tail.startsWith('meta:')) return { view: known, key: tail }
   return { view: known, key: rest.length === 2 && rest[0] !== '' && rest[1] !== '' ? tail : null }
@@ -160,6 +166,9 @@ export class App {
     palette.addEventListener('click', () => this.openPalette())
 
     const source = link(REPO_URL, { class: 'btn btn-icon', title: 'ght on GitHub', attrs: { 'aria-label': 'ght on GitHub' } }, icon('github'))
+    // The site shows the demo until it is signed in with a token (SPECS §2.3).
+    const signIn = TARGET === 'web' && engine.source === 'demo' ? el('button', { class: 'btn sign-in', type: 'button', title: 'Sign in with a GitHub token: your own repositories, in this tab' }, icon('log-in', { size: 14 }), 'sign in') : null
+    signIn?.addEventListener('click', () => openSignIn())
 
     const head = el(
       'header',
@@ -177,6 +186,7 @@ export class App {
       el(
         'div',
         { class: 'head-actions' },
+        signIn,
         this.theme.el,
         iconButton('settings', withKey('Settings: owners, repositories, the board', KEYS.settings), () => this.openSettings()),
         iconButton('keyboard', withKey('Keyboard shortcuts', KEYS.shortcuts), () => openShortcuts(this.commands())),
@@ -199,6 +209,15 @@ export class App {
       queueMicrotask(() => this.board.select(key, true))
     }
     window.addEventListener('keydown', (event) => this.onKey(event))
+    // A commit's checks, one by one, over its ring.
+    void new ChecksCard((action) => this.engine.act(action))
+    // Every action's button, wherever it is drawn: a card, a column, the inbox (SPECS §3.8).
+    this.el.addEventListener('click', (event) => {
+      const node = (event.target as HTMLElement).closest<HTMLElement>('[data-act]')
+      if (node === null) return
+      event.preventDefault()
+      this.onAct(node)
+    })
     window.addEventListener('hashchange', () => {
       const next = readHash()
       this.setView(next.view)
@@ -274,6 +293,53 @@ export class App {
     }
     if (this.columns.left1.isOpen) this.columns.left1.setContent(...triageColumn(snapshot))
     if (this.columns.left2.isOpen) this.columns.left2.setContent(...healthColumn(snapshot, this.healthSort))
+  }
+
+  /** An action's button: its confirmation opens, and the engine is asked only from there. */
+  private onAct(node: HTMLElement): void {
+    const data = node.dataset
+    const actor: Actor = { act: (action) => this.engine.act(action), say: (result) => toast(result) }
+    const state = data['repo'] === undefined ? undefined : this.snapshot.repos.find((each) => each.repo.key === data['repo'])
+    const number = (name: string): number => Number(data[name] ?? NaN)
+    switch (data['act']) {
+      case 'cancel-run':
+      case 'rerun-failed': {
+        const run = state?.runs.find((each) => each.id === number('run'))
+        if (state === undefined || run === undefined) return
+        if (data['act'] === 'cancel-run') confirmCancel(state, run, actor)
+        else confirmRerun(state, run, actor)
+        return
+      }
+      case 'dispatch': {
+        const flow = state?.workflows.find((each) => each.id === number('workflow'))
+        if (state !== undefined && flow !== undefined) openDispatch(state, flow, actor)
+        return
+      }
+      case 'approve':
+      case 'merge': {
+        const pull = state?.pulls.find((each) => each.number === number('pull'))
+        if (state === undefined || pull === undefined) return
+        if (data['act'] === 'approve') confirmApprove(state, pull, actor)
+        else confirmMerge(state, pull, actor)
+        return
+      }
+      case 'mark-read': {
+        // Confirmed on the button itself: a first click arms it, a second marks.
+        if (!node.classList.contains('is-armed')) {
+          node.classList.add('is-armed')
+          setTimeout(() => node.classList.remove('is-armed'), 3000)
+          return
+        }
+        node.classList.remove('is-armed')
+        void actor.act({ kind: 'mark-read', thread: data['thread'] ?? '' }).then((result) => {
+          if (!result.ok) toast(result)
+        })
+        return
+      }
+      case 'mark-all-read':
+        confirmMarkAllRead(this.snapshot.inbox.notices.length, actor)
+        return
+    }
   }
 
   /** A branch chip of the Tree column, or one of its bar's actions: the layout changed, and kept. */
@@ -409,6 +475,11 @@ export class App {
       { id: 'settings', title: 'Settings', hint: 'owners, repositories, the board', group: 'App', keys: KEYS.settings, icon: 'settings', run: () => this.openSettings() },
       { id: 'theme', title: 'Theme', group: 'App', keys: KEYS.theme, icon: 'sun', state: this.theme.state, run: () => this.theme.cycle() },
       { id: 'about', title: 'About ght', group: 'App', icon: 'info', run: () => this.openAbout() },
+      ...(TARGET !== 'web'
+        ? []
+        : this.engine.source === 'demo'
+          ? [{ id: 'sign-in', title: 'Sign in with a token', hint: 'your own repositories, in this tab', group: 'App' as const, icon: 'log-in' as const, run: () => openSignIn() }]
+          : [{ id: 'sign-out', title: 'Sign out', hint: 'forget the token kept in this browser', group: 'App' as const, icon: 'log-out' as const, run: () => signOut() }]),
     ]
   }
 
@@ -437,10 +508,12 @@ export class App {
           'div',
           { class: 'about' },
           el('div', { class: 'about-brand' }, el('span', { class: 'brand-mark is-large', attrs: { 'aria-hidden': 'true' } }, mark()), el('div', {}, el('p', { class: 'about-name', text: 'ght' }), el('p', { class: 'about-line', text: 'A tracker for the GitHub repositories you maintain.' }))),
-          el('dl', { class: 'cx-kv about-kv' }, el('dt', { text: 'build' }), el('dd', { text: buildLine() }), el('dt', { text: 'data' }), el('dd', { text: status.source === 'demo' ? 'sample data, made up on real public repository names' : `GitHub, as ${status.me?.login ?? '…'} through gh` })),
-          status.source === 'demo'
-            ? el('p', { class: 'hint', text: 'This page cannot sign in to GitHub: the desktop app and ght serve read your repositories through the gh command line, which a web page has no way to run.' })
-            : null,
+          el('dl', { class: 'cx-kv about-kv' }, el('dt', { text: 'build' }), el('dd', { text: buildLine() }), el('dt', { text: 'data' }), el('dd', { text: status.source === 'demo' ? 'sample data, made up on real public repository names' : TARGET === 'web' ? `GitHub, as ${status.me?.login ?? '…'}, with a token kept in this browser` : `GitHub, as ${status.me?.login ?? '…'} through gh` })),
+          TARGET !== 'web'
+            ? null
+            : status.source === 'demo'
+              ? el('p', { class: 'hint about-sign' }, 'Your own repositories, here: ', button('sign in with a token', () => openSignIn(), { class: 'btn btn-small' }), ' — or the desktop app and ght serve, which read them through gh.')
+              : el('p', { class: 'hint about-sign' }, 'Signed in with a token kept in this browser. ', button('sign out', () => signOut(), { class: 'btn btn-small' }), ' forgets it, with the board and the lists kept beside it.'),
           TARGET === 'web' ? versionPicker() : null,
           el('p', { class: 'about-foot' }, link(REPO_URL, { text: 'Source on GitHub' }), ' · All rights reserved.'),
         ),

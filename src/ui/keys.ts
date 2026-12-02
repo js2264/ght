@@ -8,7 +8,10 @@
  * `3` and `4` the two on the right — and on AZERTY the bare key with the 1 on
  * it types `&`. **The backslash** is matched by its place too: `Backslash` on
  * every layout, and `IntlBackslash`, the key a European Mac has beside the
- * left Shift, which is where such a keyboard puts it.
+ * left Shift, which is where such a keyboard puts it. **A letter written with
+ * an `@`** — the views' `@q` `@w` `@e` — is the key where a QWERTY keyboard
+ * has that letter (`KeyQ`), whatever another layout prints on it: the views
+ * are chosen for being the first keys of the row under the left hand.
  */
 
 export function isMac(): boolean {
@@ -45,12 +48,17 @@ export function matchesKeys(event: KeyboardEvent, keys: string): boolean {
     // the key rather than a shortcut.
     return false
   }
-  const letter = /^[a-z]$/i.test(key)
+  const letter = /^@?[a-z]$/i.test(key)
   if (letter && mods.includes('shift') !== event.shiftKey) return false
   return pressed(event, key)
 }
 
 function pressed(event: KeyboardEvent, key: string): boolean {
+  // By place; an event that says no place (a synthetic one) by what it typed.
+  if (/^@[a-z]$/i.test(key)) {
+    const letter = key.slice(1)
+    return event.code === `Key${letter.toUpperCase()}` || ((event.code ?? '') === '' && typeof event.key === 'string' && event.key.toLowerCase() === letter.toLowerCase())
+  }
   if (/^\d$/.test(key)) return event.code === `Digit${key}` || event.key === key
   if (key === '\\') return event.code === 'Backslash' || event.code === 'IntlBackslash' || event.key === '\\'
   return typeof event.key === 'string' && event.key.toLowerCase() === key.toLowerCase()
@@ -58,7 +66,9 @@ function pressed(event: KeyboardEvent, key: string): boolean {
 
 /** How a binding is printed: `⌘P` on a Mac, `Ctrl+P` elsewhere, a bare key as itself. */
 export function keyLabel(keys: string): string {
-  const { mods, key } = parse(keys)
+  const parsed = parse(keys)
+  const mods = parsed.mods
+  const key = parsed.key.replace(/^@(?=[a-z]$)/i, '')
   const cap = key === '\\' ? '\\' : key.length === 1 ? key.toUpperCase() : key
   if (mods.length === 0) return key === '\\' ? '\\' : key
   const words = mods.map((mod) => (mod === 'mod' ? (isMac() ? '⌘' : 'Ctrl+') : mod === 'shift' ? (isMac() ? '⇧' : 'Shift+') : `${mod}+`))

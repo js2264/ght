@@ -112,10 +112,19 @@ const LUCIDE = [
   'shield-exclamation-point',
   'messages-square',
   'webhook',
+  // step 5: issues and releases, the actions
+  'circle-slash',
+  'copy',
+  'rotate-ccw',
+  'square',
+  'play',
+  'check-check',
+  'log-in',
+  'log-out',
 ]
 
-/** Brand marks, from Simple Icons, drawn filled. */
-const BRANDS = ['github']
+/** Brand marks, from Simple Icons, drawn filled: GitHub's, and the registries' for the package filters (bioconda's own is not there: conda's stands for it). */
+const BRANDS = ['github', 'pypi', 'bioconductor', 'anaconda']
 
 const nodes = JSON.parse(readFileSync(require.resolve('lucide-static/icon-nodes.json'), 'utf8'))
 

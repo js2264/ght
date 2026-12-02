@@ -1,8 +1,8 @@
 # ght — specification
 
 ght (*GitHub tracker*) is a board of the GitHub repositories one person maintains: one card per
-repository, three views of the same cards — **commits**, **pull requests**, **Actions** — kept
-current as things happen, and a link from every name on screen to where it is on GitHub. It is a
+repository, five views of the same cards — **commits**, **pull requests**, **Actions**,
+**issues**, **releases** — kept current as things happen, and a link from every name on screen to where it is on GitHub. It is a
 desktop app for macOS first, the same page served to a browser by `ght serve`, and a demo on GitHub
 Pages.
 
@@ -12,9 +12,12 @@ and CHANGELOG.md's Unreleased list, in the same commit (CLAUDE.md).
 ## 1. Constraints
 
 1. **The token is `gh`'s.** ght never asks for a token, never stores one, and never lets one reach
-   a page: it runs `gh auth token` in the process that talks to GitHub (§3.1).
+   a page: it runs `gh auth token` in the process that talks to GitHub (§3.1). The one exception is
+   the site, which has no process to run gh in: there the reader may give it a token of their own,
+   which it keeps in the browser and says who else can read it there (§2.3).
 2. **The page never talks to GitHub.** Every request is made by the engine, in Node — the desktop
-   app's main process or `ght serve` — and the page receives plain data (§2).
+   app's main process or `ght serve` — and the page receives plain data (§2). On the site signed in
+   with a token, the same engine runs in the page (§2.3).
 3. **Polling costs nothing when nothing changed.** Every REST poll is conditional (§3.2), so the
    budget is spent on change, not on time.
 4. **chromokit's look and rules.** Every colour is a `--cx-*` token and means one thing; a state is
@@ -35,11 +38,11 @@ a time — a repository's state replaced whole, a repository dropped, the queues
 arrangement, the history, the inbox — and the page applies them to its copy
 (`src/engine/client.ts`). The views cannot tell where the data came from.
 
-The page sends back three things: a refresh, the selection (§3.3), and a change to the
-configuration (§3.4) — the arrangement, the owners, the repositories included and left out, how
-many have their webhooks forwarded — which
-the engine checks as it checks the file, keeps, and sends to every page as a change. The page draws
-its own arrangement at once, without waiting for the answer.
+The page sends back four things: a refresh, the selection (§3.3), a change to the configuration
+(§3.4) — the arrangement, the owners, the repositories included and left out, how many have their
+webhooks forwarded — which the engine checks as it checks the file, keeps, and sends to every page
+as a change; and an action (§3.8), which the engine checks, does, and answers with what happened.
+The page draws its own arrangement at once, without waiting for the answer.
 
 ### 2.1 GitHub, through gh
 
@@ -72,6 +75,34 @@ sample. Its activity feed is read off its board like the desktop's (§6.3).
 `?still` stops the simulation and `?now=<ISO>` fixes the clock, so a picture comes out the same
 twice (`scripts/ui-gallery.mjs`).
 
+### 2.3 The site, signed in
+
+GitHub Pages runs no process that could hold a token, so on the site the reader may give one: **sign
+in**, in the header (and in About and the palette), asks for a token — a classic one with gh's
+scopes (`repo`, `read:org`, `workflow`), linked to GitHub's form filled in; a fine-grained one works,
+but GitHub shows notifications only to a classic one — checks it with GitHub (`/user`), keeps it,
+and opens the page again signed in (`src/app/web.ts`, `src/ui/SignIn.ts`). It is **kept in this
+browser** (`localStorage`), so the site opens signed in, and the dialog says that every page of
+the origin can read it there — the reader's other Pages sites, this site's previews. **Sign out**
+(About, the palette) forgets it, and the board and the lists kept beside it.
+
+Signed in, the engine the desktop app runs in its main process runs in the page, with the browser's
+`fetch` and only the headers a cross-origin preflight lets through (no user agent, no API version);
+what it cannot do there, it says:
+
+- **No webhooks**: forwarding them takes gh (§3.7).
+- **No clone**: Tree reads the history through GitHub's API instead (`src/engine/remote-history.ts`)
+  — the refs, judged by the same rule (§3.6), then the commits of the drawn ones in one query, the
+  default branch's 120 newest and 30 of each other, fifteen refs at most — a few GraphQL points each
+  time the selection, its branches or its pull requests move.
+- **No Bioconductor**: its pages say nothing of other origins, so a tab may not read them; its
+  package is listed with that sentence. The other registries are asked without conditions, which
+  would need a preflight they do not answer: the browser's own cache asks instead.
+- **The configuration** — the owners, the lists, the board — is kept in the browser beside the
+  token, and Settings says so.
+
+`?demo` and `?still` show the demo whatever is kept.
+
 ## 3. The engine
 
 `src/engine/sync.ts`, shared by both hosts through `node/start.ts`.
@@ -97,11 +128,13 @@ What each part polls:
 
 | part | the poll (REST, conditional) | the detail, on change |
 | --- | --- | --- |
-| branches | `/repos/{o}/{r}/branches` | GraphQL: the twelve most recently moved branches and the default one, each with its ten latest commits, their checks, and how far ahead and behind the default branch it is |
+| branches | `/repos/{o}/{r}/branches` | GraphQL: the twelve most recently moved branches and the default one, each with its ten latest commits, their checks and how many of them are fine of how many (counted by state, one context each), and how far ahead and behind the default branch it is; a commit's checks one by one only when its ring is pointed at (§5.1) |
 | pulls | `/repos/{o}/{r}/pulls?state=open` | GraphQL: every open pull request's review decision, mergeability, checks, size, labels; and the six most recently closed or merged |
 | runs | `/repos/{o}/{r}/actions/runs` | — the list is the data |
 | jobs | `/repos/{o}/{r}/actions/runs/{id}/jobs`, for a running run | — |
 | workflows | `/repos/{o}/{r}/actions/workflows` | — |
+| issues | `/repos/{o}/{r}/issues?state=open` and `?state=closed` (the ten updated last), pull requests left out | — the lists are the data |
+| releases | `/repos/{o}/{r}/releases` (the six latest) | GraphQL, once the latest release or the default branch's head moved: the commits the default branch holds since that release (the tag's ref compared with it) |
 | info | — | GraphQL, once the repository was pushed to since it was last read (discovery's list carries `pushed_at`), or a webhook said a release or a tag moved (§3.7): its topics, licence, languages, counts, latest release, and the files that name its packages (§3.5) |
 
 A run that starts or finishes marks its repository's commits and pull requests stale, because their
@@ -271,6 +304,30 @@ to ght (`node/hooks.ts`).
 - **Where it cannot be done** — no `gh`, no extension — the status bar says so and how to fix it,
   and a refresh asks again.
 
+### 3.8 The actions
+
+What a maintainer does from a card, done by the engine through the same token
+(`src/engine/sync.ts` `act`), each **confirmed** on the page first in a dialog that says what will
+happen and has the one button that does it (`src/ui/confirm.ts`):
+
+| action | where | the request |
+| --- | --- | --- |
+| re-run the failed jobs | a workflow whose latest run failed, a failed run on another branch | `POST …/actions/runs/{id}/rerun-failed-jobs` |
+| cancel a run | a run going now | `POST …/actions/runs/{id}/cancel` |
+| start a workflow by hand | every workflow; its file is read first (one GraphQL query), and one without `workflow_dispatch` says it cannot be | `POST …/actions/workflows/{id}/dispatches`, on the branch picked, with the inputs its file declares — a box, a switch or a choice each, the required ones asked for |
+| approve | an open pull request, not a draft | `POST …/pulls/{n}/reviews` (`APPROVE`, a comment if one was written) |
+| merge | an open pull request, not a draft, not in conflict; the dialog offers the methods the repository allows (squash first where it may) and says when its checks failed, are running, or nobody approved it | `PUT …/pulls/{n}/merge` |
+| mark read | a notification in the inbox: a second click on its mark confirms; *mark all read* has its dialog | `PATCH /notifications/threads/{id}`, `PUT /notifications` |
+
+A row's actions are small buttons over its right edge, shown while the row is under the pointer
+or has the keyboard; a pull request in the queues, which ght does not track, is acted on on GitHub.
+**Checked again by the engine** (`src/engine/actions.ts`), whatever the page checked: a repository
+ght tracks, numbers that are numbers, a ref that is a ref, at most ten inputs of strings. Then one
+request, and the parts it moved are polled at once — what the cards say still comes from GitHub,
+never from the action. The answer is said in a notice for a few seconds; a refusal stays in its
+dialog, in GitHub's words, until it is read. The demo does what GitHub would have done to its
+board, and says it is a sample.
+
 ## 4. Repositories
 
 Every repository of every configured owner is tracked: forks too (shown with their parent, and
@@ -296,17 +353,24 @@ A card is drawn again only when its repository's state changed, and then patched
 than replaced (§6.5); a card that changed while on screen glows for a moment. Every name on a card
 is a link to it on GitHub, in a new tab (in the desktop app, the system browser).
 
-### 5.1 Commits (`c`)
+### 5.1 Commits (`q`)
 
-The latest commits of one branch — each with its checks' ring, its short SHA, its headline, its
-author and its age — and a dropdown of every branch read. **The branch shown first is the one that
+The latest commits of one branch — each with its checks' ring and how many are fine of how many
+(*4/5*: passed, skipped or neutral, as GitHub's summary counts them), its short SHA, its headline,
+its author and its age — and a dropdown of every branch read. **A ring under the pointer lists its
+checks**, each with its job, its workflow and its state in words, linked to its run: read from the
+engine when the pointer rests (one GraphQL query for that commit), kept while the ring says the
+same, in a card the pointer can move into (`src/ui/checksCard.ts`). **The branch shown first is the one that
 moved most recently**: the default branch on a quiet day, the feature branch on a busy one. Picking
 another keeps it for that card until the app reloads. Under the list, the other branches that moved
-lately, each with how far ahead and behind the default branch it is, linked to the comparison.
+lately, each with how far ahead and behind the default branch it is. A branch's name, here and
+wherever it is drawn (Tree, Triage), goes to the repository at that branch on GitHub
+(`/tree/<branch>`). A branch picked in the dropdown is drawn at once.
 
-### 5.2 Pull requests (`p`)
+### 5.2 Pull requests (`w`)
 
-Every open pull request — its checks, number, title, author, review state (approved, changes
+Every open pull request — its checks (the ring, *4/5*, and the list under the pointer, as a
+commit's), number, title, author, review state (approved, changes
 requested, waiting for review, draft), conflicts, size and comments — people's first, newest first.
 The bots' (Dependabot's above all) are **folded into one line** per repository saying how many and
 how their checks stand, and open into the list.
@@ -320,7 +384,7 @@ At the head of the view, two cards that are not a repository, **the queues**: *r
 from you*, anywhere on GitHub, and *your pull requests elsewhere* — open, yours, in repositories ght
 does not track, such as the upstream of a fork.
 
-### 5.3 Actions (`a`)
+### 5.3 Actions (`e`)
 
 Every run going now, on any branch, with its jobs counted and its clock running; then one row per
 workflow with the strip of its last runs **on the default branch**, oldest to newest; then the
@@ -328,7 +392,9 @@ latest runs on every other branch. Logs stay on GitHub: every ring is a link to 
 
 ### 5.4 The top bar
 
-Each view's own filters and viewing options, kept per view: a filter box (`/`), the owner, forks on
+Each view's own filters and viewing options, kept per view: a filter box (`/`), the owner, the
+registries — PyPI, Bioconductor, bioconda, each with its mark and its name, several lit at once, a
+repository staying when it has a package on any lit one (as the registries say it, §3.5) — forks on
 or off; then the view's own — the branch strip and the bots' commits (commits); only open, only
 mine, drafts, the bots folded (pull requests); only repositories with a workflow, only the failing
 ones, the default branch only (Actions); and the order — **your order** (§5.5), most recent first,
@@ -344,8 +410,8 @@ placed by hand — moved, put back from the drawer, in a metarepo — is on it w
 taken off in the drawer is off it whatever its activity, still tracked, polled as cold.
 
 **Your order** is one order for every view, kept in the configuration (§3.4). The other orders
-rearrange the board for a while and leave it as it was; cards move by hand only in yours, and a
-card's grip says so otherwise.
+rearrange the board for a while and leave it as it was; cards move by hand only in yours, so a
+drag started in another order brings yours back first, and the drop lands in it.
 
 **By hand.** Every card and every metarepo has a grip, the only place a drag starts, so a drag never
 begins on a link. Dropped near the left or right edge of a card, a card goes before or after it;
@@ -365,6 +431,25 @@ members stand where it stood. A view's filters apply to its members, and a metar
 leaves that view, except in commits with nothing narrowed, where an empty one waits for a card.
 **Selected**, a metarepo fills the columns: its summary in Repository, its members' default
 branches merged into one timeline in Tree.
+
+### 5.6 Issues (`r`)
+
+The open issues, most recently updated first — each with its number, title, author, labels,
+assignees, comments and age, the rest as a count linking to GitHub (the facts count them all, §3.2)
+— then, **greyed**, the recently closed ones, each with its mark and its word (*completed*, *not
+planned*, *duplicate*). Pull requests, which GitHub also lists as issues, are left out. The top
+bar's own: *only with issues* (on: a repository with nothing to show leaves the view), *only open*,
+*mine* (opened by you or assigned to you). A repository with issues turned off has none.
+
+### 5.7 Releases (`t`)
+
+The latest release — its tag, its name, a pre-release said so, its age — and what the default
+branch holds since it, *n commits on main since v1.4.0*, linked to the comparison; a draft waiting,
+to those who can push; what each registry serves (§3.5), Bioconductor's builds as rings, and a
+registry behind GitHub's latest release said so, in the warning's colour and its words; then the
+releases before. The top bar's own: *only released* (on: a repository that never released, on
+GitHub or on a registry, leaves the view) and *unreleased commits* (only the repositories whose
+default branch moved since their latest release: what is waiting to be released).
 
 ## 6. The window
 
@@ -470,14 +555,14 @@ view draws itself afresh off the page and the drawing is **morphed** into what i
 (`src/ui/morph.ts`), keeping every element that is still the same thing and bringing only its
 text and attributes up to date. So the element under the pointer keeps its tooltip, and a dropdown
 stays open through any number of syncs; a card whose dropdown has the keyboard is not touched at
-all until it lets go. What the reader did is never undone by a sync: a fold opened, a field's
+all until it lets go — except to draw what was just picked in it, at once. What the reader did is never undone by a sync: a fold opened, a field's
 text, an animation running. The toolbar is built once; only what changed in it is patched.
 
 ## 7. Keys
 
 | key | does |
 | --- | --- |
-| `c` `p` `a` | commits, pull requests, Actions |
+| `q` `w` `e` | commits, pull requests, Actions — the first keys of the row under the left hand, matched by their place, so they are the same keys on any layout |
 | `\` | the repository drawer |
 | `n` | the inbox (§6.3) |
 | `f` | the activity feed |
@@ -487,8 +572,9 @@ text, an animation running. The toolbar is built once; only what changed in it i
 | `Esc` | close the status bar's panel; then the drawer; with both closed, let go of the selection |
 | `o` | the selected repository on GitHub |
 | `/` | the filter box |
-| `r` | ask GitHub about everything now |
-| `t` | the theme |
+| `r` `t` | issues, releases — the same row, by place |
+| `⌘R` / `Ctrl+R` | ask GitHub about everything now (the desktop app's window reload is `⇧⌘R`) |
+| `⌘T` / `Ctrl+T` | the theme — in the desktop app; a browser keeps the chord for a new tab, and the header's button stays |
 | `,` | the settings: owners, repositories, the board's rule |
 | `⌘K` / `Ctrl+K` | the command palette: every command and every repository |
 | `?` | the keys |
@@ -523,16 +609,17 @@ renderer, the server's page.
 
 Electron, pinned exactly (the same version as chromosomix's). The engine runs in the main process;
 the window is sandboxed and isolated, served from its own `app://ght/` scheme with a
-Content-Security-Policy, and given five calls over IPC: the snapshot, the changes, a refresh, the
-selection, a change to the configuration. A link opens in the system browser. Built for macOS as a `.dmg` and a `.zip`, Apple silicon
+Content-Security-Policy, and given six calls over IPC: the snapshot, the changes, a refresh, the
+selection, a change to the configuration, an action (answered with what happened). A link opens in the system browser. Built for macOS as a `.dmg` and a `.zip`, Apple silicon
 and Intel, signed ad hoc: the first launch is a right-click and Open.
 
 ### 9.2 `ght serve`
 
 The same engine behind an HTTP server on 127.0.0.1, for a browser tab: `/api/snapshot`,
 `/api/events` (server-sent events, opening with a whole snapshot), `/api/refresh`, `/api/focus`,
-`/api/configure`. It answers only its own `Host`, a POST must be JSON (and, to configure, an object
-of at most 512 KB), and no response carries a CORS header. Serving
+`/api/configure`, `/api/act` (answered with what happened). It answers only its own `Host`, a POST
+must be JSON (and, to configure, an object of at most 512 KB), and no response carries a CORS
+header. Serving
 other machines needs a login in front of it, and is not done.
 
 ## 10. Look
@@ -540,9 +627,16 @@ other machines needs a login in front of it, and is not done.
 chromokit's tokens and components (`--cx-*`, `.cx-ring`, `.cx-badge`, `.cx-chip`, `.cx-kv`…) with a
 bolder dashboard on top: the default branch's state as a stripe along each card's top, a running
 workflow's stripe and dot that move, a glow on a card that changed, a lift under the pointer, a
-dotted board; a metarepo as a tray across it, or, folded, a card with the others stacked behind. **Each colour means one thing**: `--cx-state-*` what a job is doing (with the ring's
-shape and its word, never colour alone), `--cx-ok` / `--cx-warn` / `--cx-danger` an outcome
-(approved, changes requested, conflicts), `--cx-accent` what can be acted on and what is selected,
+dotted board; a metarepo as a tray across it, or, folded, a card with the others stacked behind.
+**The selection** stands as it is while every other card steps back to half its opacity (most of
+the way forward under the pointer); a repository folded into a metarepo has that metarepo's card
+stand for it; a card brought into view (a search, an inbox row, j and k) lifts for a moment, in
+shadow, never a ring of colour; none selected, and nothing steps back and nothing keeps a mark. **Each colour means one thing**: `--cx-state-*` what a job is doing (with the ring's
+shape and its word, never colour alone) — running is ght's own gold-brown, #936921, set over
+chromokit's violet and lifted to #b39664 in the dark so that it reads there, and a failure is a
+filled square with rounded corners where a pass is a filled dot, rather than chromokit's struck
+circle — `--cx-ok` / `--cx-warn` / `--cx-danger` an outcome
+(approved, changes requested, conflicts), `--cx-accent` what can be acted on,
 the plot series to tell people apart in a monogram. Light and dark, by the system or by choice.
 
 ## 11. What comes next
@@ -558,9 +652,13 @@ One pull request per step, in this order:
 3. Done: column 3 as the full commit graph, from a history-only clone the engine keeps (§3.6);
    column 4 with everything GitHub, PyPI, Bioconductor and bioconda say (§3.5); Triage told of
    failing Bioconductor builds and of releases not yet published.
-4. **This one**: the status bar's inbox (your notifications, §6.3) and activity feed; webhook
-   forwarding (`gh webhook forward`, §3.7) for instant updates where you administer the
-   repository.
-5. The Issues and Releases views (their keys decided then: `r` is already refresh), and the
-   actions: re-run failed jobs, cancel a run, start a manual workflow, mark notifications read,
-   approve and merge — each confirmed.
+4. Done: the status bar's inbox (your notifications, §6.3) and activity feed; webhook forwarding
+   (`gh webhook forward`, §3.7) for instant updates where you administer the repository.
+5. **This one**: the Issues and Releases views (§5.6, §5.7, on `r` and `t`), and the actions —
+   re-run failed jobs, cancel a run, start a manual workflow, mark notifications read, approve and
+   merge — each confirmed (§3.8).
+6. The full-window Tree: the history across the whole window, a row per commit with everything
+   known of it, a bar of controls and a right-click menu, short SHAs copied on a click; and working
+   clones in a folder you choose, where it switches, makes and deletes branches, cherry-picks,
+   reverts and merges (a conflict shown, aborted or continued), tags, resets and stashes, stages and
+   commits, fetches and pulls, and pushes once confirmed — never forced; each clone deletable whole.

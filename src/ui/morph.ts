@@ -25,7 +25,7 @@
  */
 
 /** Classes an animation or a gesture puts on an element, which a redraw does not know about. */
-export const TRANSIENT = ['is-updated', 'is-pinged', 'is-spinning', 'is-drag-source', 'drop-before', 'drop-after', 'drop-into']
+export const TRANSIENT = ['is-updated', 'is-pinged', 'is-spinning', 'is-drag-source', 'drop-before', 'drop-after', 'drop-into', 'is-armed']
 
 function keyOf(node: Node): string | null {
   if (!(node instanceof Element)) return null

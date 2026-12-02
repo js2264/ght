@@ -19,7 +19,7 @@ import type { Commit, JobState, Layout, Person, Registry, RepoState, Run, Snapsh
 import { judgeBranch } from './branches'
 import { isOnBoard } from './layout'
 
-export type FeedKind = 'push' | 'opened' | 'merged' | 'closed' | 'checks' | 'release' | 'package'
+export type FeedKind = 'push' | 'opened' | 'merged' | 'closed' | 'checks' | 'release' | 'package' | 'issue-opened' | 'issue-closed'
 
 export interface FeedItem {
   /** What happened to what: the same across redraws, so a row is kept. */
@@ -135,9 +135,15 @@ function itemsOf(state: RepoState, layout: Layout): FeedItem[] {
     items.push({ ...base, id: `checks:${repo.key}:${key}`, kind: 'checks', at: newest.updatedAt, who: newest.actor, title: newest.title, detail: names.join(', '), url: newest.url, branch: newest.branch, count: names.length, state: newest.state })
   }
 
-  // The latest release, and what the registries publish.
-  const release = state.info?.release ?? null
-  if (release !== null) items.push({ ...base, id: `release:${repo.key}:${release.tag}`, kind: 'release', at: release.publishedAt, title: release.name || release.tag, url: release.url })
+  // Issues opened, and closed with their reason.
+  for (const issue of [...state.issues, ...state.closedIssues]) {
+    items.push({ ...base, id: `issue-opened:${repo.key}#${issue.number}`, kind: 'issue-opened', at: issue.createdAt, who: issue.author, title: issue.title, url: issue.url, number: issue.number })
+    if (issue.state === 'closed' && issue.closedAt !== null) items.push({ ...base, id: `issue-closed:${repo.key}#${issue.number}`, kind: 'issue-closed', at: issue.closedAt, who: issue.author, title: issue.title, detail: issue.reason, url: issue.url, number: issue.number })
+  }
+
+  // The releases published, or the latest before they were read; and what the registries publish.
+  const releases = state.loaded.releases ? state.releases.filter((release) => !release.draft) : state.info?.release === null || state.info?.release === undefined ? [] : [state.info.release]
+  for (const release of releases) items.push({ ...base, id: `release:${repo.key}:${release.tag}`, kind: 'release', at: release.publishedAt, title: release.name || release.tag, url: release.url })
   for (const pkg of state.packages) {
     if (pkg.version === null || pkg.publishedAt === null) continue
     items.push({ ...base, id: `package:${pkg.registry}:${pkg.name}:${pkg.version}`, kind: 'package', at: pkg.publishedAt, title: `${pkg.name} ${pkg.version}`, url: pkg.url, registry: pkg.registry })

@@ -17,12 +17,12 @@ protects is the configuration file and the address bar's `#view/owner/name`.
   kept, one write per burst of changes; **Settings** (`,`) edits the owners, the lists and the
   board's rule.
 - **The board** (SPECS §5): one card per repository in three views —
-  - **commits** (`c`): a branch dropdown opening on the most recently moved branch, its latest
+  - **commits** (`q`): a branch dropdown opening on the most recently moved branch, its latest
     commits with their checks, and the other recent branches ahead and behind the default one;
-  - **pull requests** (`p`): open pull requests with review state, checks, conflicts and size,
+  - **pull requests** (`w`): open pull requests with review state, checks, conflicts and size,
     Dependabot's folded into one line, the recently merged and closed greyed under them (gone with
     *only open*), and two queues — reviews asked of you, your pull requests elsewhere;
-  - **Actions** (`a`): what is running now with its jobs and clock, each workflow's last runs on the
+  - **Actions** (`e`): what is running now with its jobs and clock, each workflow's last runs on the
     default branch, and the latest runs on every other branch.
 - **The board by hand** (SPECS §5.5): one order for every view, by dragging a card's grip or with
   `Shift+J` / `Shift+K`; **metarepos**, made by dropping one card on another, open as a frame of
@@ -68,6 +68,40 @@ protects is the configuration file and the address bar's `#view/owner/name`.
   webhook extension (`gh webhook forward`) brings their events as they happen, and each one makes
   the poll of what it moved come at once. Off until `webhooks:` in `config.yml`, or **Settings** →
   *instant updates*, says how many repositories; the status bar's *instant* says which are live.
+- **Issues** (`r`, SPECS §5.6): each repository's open issues with their labels, assignees and
+  comments, and the recently closed greyed with their word — completed, not planned, duplicate;
+  *only with issues*, *only open*, *mine*.
+- **Releases** (`t`, SPECS §5.7): the latest release, the commits the default branch holds since it
+  (one small GraphQL comparison, only when either moved), a draft waiting, what each registry serves
+  and whether it is behind, and the releases before; *only released*, *unreleased commits*.
+- **How many checks are fine, and which** (SPECS §5.1, §5.2): beside every commit's and pull
+  request's ring, *4/5*; under the pointer, each check with its job, its workflow and its state,
+  linked to its run — read when the pointer rests on the ring, one query for that commit.
+- **A failure is a filled square with rounded corners**, a pass a filled dot: no more struck circle.
+- **The site signed in with a token** (SPECS §2.3): *sign in* asks for a GitHub token, checks it,
+  keeps it in the browser (and says who else can read it there), and runs the engine in the page —
+  the board, the inbox, the actions, as the desktop app has them; Tree reads histories through
+  GitHub's API; no webhooks, no Bioconductor in a tab. *Sign out* forgets it.
+- **The actions** (SPECS §3.8), each confirmed in a dialog that says what will happen and done by
+  the engine: re-run a run's failed jobs, cancel a run, start a workflow by hand with the inputs its
+  file declares, approve and merge a pull request (the methods its repository allows, a caution
+  when its checks failed or nobody approved it), mark a notification read (a second click) or all
+  of them; the engine checks each again, and the parts it moved are polled at once. Over IPC as a
+  sixth call, over `ght serve` as `POST /api/act`; the demo does to its board what GitHub would.
+- **Running is gold-brown** (#936921; #b39664 in the dark) instead of chromokit's violet, and a
+  view's own toggles stand apart; a card's workflows share their columns, so their strips of runs
+  line up whatever their times say.
+- **Refresh on `⌘R`, the theme on `⌘T`**: `r` and `t` are the issues and the releases now; the
+  desktop app's window reload moves to `⇧⌘R`.
+- **Package filters** (SPECS §5.4): PyPI, Bioconductor and bioconda beside the owners, each with its
+  mark, several at once — a repository stays when it has a package on any of those lit.
+- **The selection drawn by the rest stepping back** (SPECS §10): every other card at half its
+  opacity, the selected one as it is, a folded metarepo standing for its selected member; a card
+  brought into view lifts for a moment instead of glowing blue; Escape, and the board is whole again
+  with no mark left.
+- **A branch's name goes to the repository at that branch** (`/tree/<branch>`), on the cards, in
+  Tree and in Triage; a branch picked in a card's dropdown is drawn at once.
+- **The grip works in every order**: a drag started in another order brings your order back first.
 - **The demo** on recorded data, moving, for the site and the previews (SPECS §2.2).
 - **The desktop app** (SPECS §9.1): Electron 43.7.9, the engine in the main process, a sandboxed
   window on its own `app://` scheme; macOS `.dmg` and `.zip` for Apple silicon and Intel.

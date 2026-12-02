@@ -20,6 +20,8 @@
 import type { Branch, Commit, JobState, Label, Person, Pull, Queues, RepoState, Run, Workflow } from '../model'
 import { activityOf, repoKey } from '../model'
 import { demoInfo, demoPackages } from './facts'
+import { demoIssues, demoReleases } from './issues'
+import { checksOf, demoCounts } from './checks'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -509,7 +511,9 @@ function commitsOf(seed: RepoSeed, branch: BranchSeed, now: number, random: () =
       date: iso(at),
       url: `https://github.com/${seed.owner}/${seed.name}/commit/${hash}`,
       checks: index === 0 ? checks : random() < 0.1 ? 'failed' : 'done',
+      counts: null,
     }
+    commit.counts = demoCounts(commit.checks, checksOf(seed.workflows?.length ?? 0))
     at -= (2 + random() * 30) * HOUR
     return commit
   })
@@ -609,6 +613,8 @@ export function demoRepos(now: number, seed = 2264): RepoState[] {
       base: defaultBranch,
       review: pull.review ?? 'required',
       checks: pull.checks ?? 'done',
+      counts: demoCounts(pull.checks ?? 'done', checksOf(repoSeed.workflows?.length ?? 0)),
+      headSha: sha(random),
       mergeable: pull.conflict === true ? false : true,
       additions: pull.add,
       deletions: pull.del,
@@ -632,6 +638,8 @@ export function demoRepos(now: number, seed = 2264): RepoState[] {
       base: defaultBranch,
       review: merged ? 'approved' : 'none',
       checks: merged ? 'done' : 'bypassed',
+      counts: null,
+      headSha: '',
       mergeable: null,
       additions: 10 + ((number * 37) % 300),
       deletions: (number * 13) % 90,
@@ -666,12 +674,22 @@ export function demoRepos(now: number, seed = 2264): RepoState[] {
       activity: '',
       info: null,
       packages: [],
+      issues: [],
+      closedIssues: [],
+      releases: [],
+      unreleased: null,
       problems: [],
-      loaded: { branches: true, pulls: true, runs: true },
+      loaded: { branches: true, pulls: true, runs: true, issues: true, releases: true },
     }
     state.activity = activityOf(state)
     state.info = demoInfo(state, now)
     state.packages = demoPackages(state, now)
+    const issues = demoIssues(state, now)
+    state.issues = issues.open
+    state.closedIssues = issues.closed
+    const released = demoReleases(state, now)
+    state.releases = released.releases
+    state.unreleased = released.unreleased
     return state
   })
 }
@@ -693,6 +711,8 @@ export function demoQueues(now: number): Queues {
     base: 'main',
     review: 'required',
     checks: 'done',
+    counts: null,
+    headSha: '',
     mergeable: true,
     additions: 0,
     deletions: 0,

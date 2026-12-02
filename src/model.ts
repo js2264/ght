@@ -71,6 +71,26 @@ export interface Commit {
   url: string
   /** The combined state of its checks, `never` when it has none. */
   checks: JobState
+  /** How many of its checks are fine of how many, `null` when unknown (SPECS §5.1). */
+  counts: CheckCounts | null
+}
+
+/**
+ * How many of a commit's checks are fine — passed, skipped or neutral, as
+ * GitHub's own summary counts them — of how many there are.
+ */
+export interface CheckCounts {
+  ok: number
+  total: number
+}
+
+/** One check of a commit (SPECS §5.1): a workflow's job, or a status another service set. */
+export interface CheckItem {
+  name: string
+  /** The workflow it is a job of, when it is one. */
+  workflow: string | null
+  state: JobState
+  url: string | null
 }
 
 export interface Branch {
@@ -112,6 +132,10 @@ export interface Pull {
   base: string
   review: ReviewState
   checks: JobState
+  /** How many of its head's checks are fine of how many, `null` when unknown. */
+  counts: CheckCounts | null
+  /** Its head commit: whose checks a hover lists. `''` when unknown. */
+  headSha: string
   /** `false` when GitHub says it conflicts with its base, `null` while it is computing. */
   mergeable: boolean | null
   additions: number
@@ -161,13 +185,45 @@ export interface Licence {
   name: string
 }
 
-/** A release on GitHub, the latest one not a draft. */
+/** A release on GitHub. */
 export interface Release {
   tag: string
   name: string
+  /** When it was published; a draft's creation, until it is. */
   publishedAt: string
   url: string
   prerelease: boolean
+  /** Not published yet: visible to those who can push. */
+  draft: boolean
+}
+
+/** An issue (SPECS §5.6): open, or one of the recently closed a card shows greyed. */
+export interface Issue {
+  /** `owner/name` of the repository it is in. */
+  repo: string
+  number: number
+  title: string
+  url: string
+  author: Person
+  state: 'open' | 'closed'
+  /** Why it was closed, in GitHub's words; `null` while open. */
+  reason: 'completed' | 'not_planned' | 'duplicate' | null
+  createdAt: string
+  updatedAt: string
+  closedAt: string | null
+  comments: number
+  labels: Label[]
+  assignees: Person[]
+}
+
+/** What the default branch holds that the latest release does not (SPECS §5.7). */
+export interface Unreleased {
+  /** The latest release's tag, compared with the default branch. */
+  tag: string
+  /** Commits on the default branch since it. */
+  commits: number
+  /** The comparison, on GitHub. */
+  url: string
 }
 
 /**
@@ -195,8 +251,51 @@ export interface RepoInfo {
   tags: number
   /** The packages the repository's own files say it publishes (§3.5). */
   packages: PackageRef[]
+  /** How its pull requests may be merged, as its settings allow. */
+  mergeMethods: MergeMethod[]
   /** The repository's last push when this was read: read again once it moves. */
   pushedAt: string
+}
+
+/** How a pull request is merged: a merge commit, squashed into one, or rebased onto the base. */
+export type MergeMethod = 'merge' | 'squash' | 'rebase'
+
+/** A manual workflow's input, as its file declares it under `on.workflow_dispatch.inputs`. */
+export interface WorkflowInput {
+  name: string
+  description: string
+  required: boolean
+  type: 'string' | 'boolean' | 'choice' | 'number' | 'environment'
+  /** The default, as a string; `''` for none. */
+  default: string
+  /** A choice's options. */
+  options: string[]
+}
+
+/**
+ * Something the reader asks ght to do on GitHub (SPECS §3.8), confirmed on
+ * the page first and done by the engine — or a question one needs answered
+ * first: which inputs a manual workflow asks for.
+ */
+export type Action =
+  | { kind: 'rerun-failed'; repo: string; run: number }
+  | { kind: 'cancel-run'; repo: string; run: number }
+  | { kind: 'workflow-inputs'; repo: string; workflow: number }
+  | { kind: 'checks'; repo: string; sha: string }
+  | { kind: 'dispatch'; repo: string; workflow: number; ref: string; inputs: Record<string, string> }
+  | { kind: 'mark-read'; thread: string }
+  | { kind: 'mark-all-read' }
+  | { kind: 'approve'; repo: string; pull: number; body: string }
+  | { kind: 'merge'; repo: string; pull: number; method: MergeMethod }
+
+export interface ActionResult {
+  ok: boolean
+  /** What happened, or why not, in a sentence. */
+  message: string
+  /** For `workflow-inputs`: what the workflow asks for. */
+  inputs?: WorkflowInput[]
+  /** For `checks`: a commit's checks, one by one. */
+  checks?: CheckItem[]
 }
 
 /** Where a package is published: the three registries ght reads (SPECS §3.5). */
@@ -335,10 +434,18 @@ export interface RepoState {
   info: RepoInfo | null
   /** What the registries say of the packages {@link RepoInfo.packages} names. */
   packages: PackageInfo[]
+  /** Open issues, most recently updated first (SPECS §5.6). */
+  issues: Issue[]
+  /** The few most recently closed, newest first: drawn greyed unless *only open*. */
+  closedIssues: Issue[]
+  /** The latest releases, newest first, drafts among them for those who can push (SPECS §5.7). */
+  releases: Release[]
+  /** What the default branch holds since the latest release; `null` with none, or not read yet. */
+  unreleased: Unreleased | null
   /** What could not be read, in a sentence each, for the card to say. */
   problems: string[]
   /** Whether each part has been read at least once; a card says *reading…* until it has. */
-  loaded: { branches: boolean; pulls: boolean; runs: boolean }
+  loaded: { branches: boolean; pulls: boolean; runs: boolean; issues: boolean; releases: boolean }
 }
 
 /** One of the two queues a maintainer works from (SPECS §5.2). */
@@ -593,7 +700,11 @@ export function emptyState(repo: Repo): RepoState {
     activity: repo.pushedAt,
     info: null,
     packages: [],
+    issues: [],
+    closedIssues: [],
+    releases: [],
+    unreleased: null,
     problems: [],
-    loaded: { branches: false, pulls: false, runs: false },
+    loaded: { branches: false, pulls: false, runs: false, issues: false, releases: false },
   }
 }
