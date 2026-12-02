@@ -23,13 +23,5 @@
       "tag": ""
     }
   ],
-  "pulls": [
-    {
-      "number": 4,
-      "commit": "1cbcb02",
-      "title": "Step 4: the inbox and the activity feed in the status bar, webhooks through gh",
-      "branch": "js/zen-bell-55rth9",
-      "date": "2026-12-01T23:37:37Z"
-    }
-  ]
+  "pulls": []
 }
