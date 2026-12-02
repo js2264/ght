@@ -44,13 +44,5 @@
       "tag": ""
     }
   ],
-  "pulls": [
-    {
-      "number": 6,
-      "commit": "4f5477c",
-      "title": "The site: a sign-in first and nothing else, and a sign-in that works in a browser",
-      "branch": "js/zen-bell-55rth9",
-      "date": "2026-12-02T16:21:08Z"
-    }
-  ]
+  "pulls": []
 }
