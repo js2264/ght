@@ -1,20 +1,21 @@
 # Working in ght
 
 ght is a board of the GitHub repositories one person maintains: a desktop app (Electron, macOS
-first), the same page behind `ght serve`, and a demo on GitHub Pages. Read SPECS.md first: it is the
-contract, and the code's `§` references point into it.
+first), the same page behind `ght serve`, and a site on GitHub Pages signed in with a token. Read
+SPECS.md first: it is the contract, and the code's `§` references point into it.
 
 ## Commands
 
 ```bash
 npm ci                    # ELECTRON_SKIP_BINARY_DOWNLOAD=1 skips Electron's binary where no window is opened
-npm run dev               # the page on the demo
+npm run dev               # the page: ?demo (or ?still) for the demo, which no build has
 npm test                  # vitest: the engine, the rules, the window under jsdom
 npm run typecheck         # the renderer, and the Node side (node/, electron/, src/engine)
-npm run build             # the site (demo)
+npm run build             # the site: the sign-in, then the board
 npm run build:server      # dist-server/: `node bin/ght.mjs serve`
 npm run build:desktop     # dist-electron/, shape-checked
 npm run gallery           # gallery/*.png against `npm run dev -- --host 127.0.0.1 --port 5173`
+npm run check:site        # the built site signed in, in Chromium, against `vite preview --port 4173`
 npm run icons             # src/ui/icons.generated.ts from lucide-static, after editing its list
 npm run icons:app         # build/icon.png, after editing the mark
 ```
@@ -38,8 +39,9 @@ npm run icons:app         # build/icon.png, after editing the mark
 - **Every REST poll is conditional, and GraphQL is sent only on change** (SPECS §3.2). A new poll
   goes through `GitHub.get`, which keeps the ETags; a new detail is read only when its list said
   something changed, or when it is owed (`stale`).
-- **The demo names no private repository** and fetches nothing: it is published (SPECS §2.2). Its
-  activity is made up and says so.
+- **The demo names no private repository** and fetches nothing: its pictures are published with
+  every pull request (SPECS §2.2). It is the development page's only — no build has it. Its activity
+  is made up and says so.
 - **chromokit's rules**: every colour is a `--cx-*` token and means one thing; a state is drawn with
   `.cx-ring` (its shape and its word, never colour alone); nothing under 11 px
   (`test/sizes.test.ts`). App pieces live in `src/ui/styles.css`, not in chromokit.

@@ -4,7 +4,7 @@ ght is published three ways, by three workflows, as chromosomix is:
 
 | what | where | by |
 | --- | --- | --- |
-| the site, on the demo | `https://js2264.github.io/ght/` | `deploy.yml`, every push to `main` |
+| the site, signed in with a token | `https://js2264.github.io/ght/` | `deploy.yml`, every push to `main` |
 | every push, kept | `…/ght/v/<commit>/`, a release also at `…/ght/v/<tag>/` | `deploy.yml` |
 | every pull request | `…/ght/pr/<number>/` | `preview.yml`, then `deploy.yml` |
 | the macOS app | a draft release, for the tag | `release.yml`, every `v*` tag |
@@ -41,8 +41,10 @@ build). It posts one comment with the address, updated on every push. A preview 
 push and removed when the pull request closes; the deploy also drops the preview of any pull request
 it finds closed, because a removal queued while a deploy runs can be evicted from the `pages` group.
 
-A preview runs on the demo: a page on Pages cannot sign in through `gh`. The real thing is the
-desktop app or `ght serve`, built from the branch.
+A preview asks for a token, as the site does (SPECS §2.3): a page on Pages cannot sign in through
+`gh`. A token kept by the site is the previews' too, since they share its origin, so a preview of a
+pull request opens on your own board. The demo is not published: it is `npm run dev`'s, and the
+gallery's pictures, which CI uploads with every pull request (SPECS §2.2).
 
 ## Cutting a release
 

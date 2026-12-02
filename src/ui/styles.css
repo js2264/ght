@@ -4237,6 +4237,261 @@ a.repo-number:hover {
   }
 }
 
+/* ---- the site's sign-in (SPECS §2.3) --------------------------------------
+ * The whole page with no token kept: the mark, one field, a link to make a
+ * token, on the board's dots fading out from the middle. The field is a pill
+ * with its button inside; it says it is waiting while GitHub is asked, and
+ * shakes once, in the danger colour, when the token is refused.
+ */
+
+.gate {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  min-height: 100dvh;
+  padding: 1rem;
+  overflow: hidden;
+  background: var(--cx-bg-sunken);
+}
+
+.gate::before {
+  position: absolute;
+  inset: 0;
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--cx-border-strong) 55%, transparent) 0.9px, transparent 1.2px);
+  background-size: 14px 14px;
+  content: '';
+  pointer-events: none;
+  mask-image: radial-gradient(ellipse 34rem 26rem at 50% 46%, #000 0%, transparent 100%);
+}
+
+.gate-card {
+  position: relative;
+  display: grid;
+  justify-items: center;
+  gap: 1rem;
+  width: min(100%, 21rem);
+  padding: 2.25rem 1.5rem 1.25rem;
+  border: 1px solid var(--cx-border);
+  border-radius: 20px;
+  background: var(--cx-bg-raised);
+  box-shadow:
+    var(--cx-shadow-2),
+    0 28px 56px -28px color-mix(in srgb, var(--cx-text) 30%, transparent);
+  animation: gate-in 520ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+/* In the dark the card stands out by its own lighter ground: a long shadow there would read as a haze. */
+:root[data-theme='dark'] .gate-card {
+  box-shadow: var(--cx-shadow-2);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']):not([data-bs-theme='light']) .gate-card {
+    box-shadow: var(--cx-shadow-2);
+  }
+}
+
+.gate-mark svg {
+  display: block;
+  width: 52px;
+  height: 52px;
+  border-radius: 13px;
+  box-shadow:
+    0 0 0 1px var(--cx-border),
+    var(--cx-shadow-2);
+}
+
+.gate-title {
+  margin: -0.25rem 0 0.35rem;
+  font: 700 var(--cx-step-2) / 1 var(--cx-sans);
+  letter-spacing: -0.025em;
+}
+
+.gate-field {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  width: 100%;
+  padding: 0.3rem 0.3rem 0.3rem 1rem;
+  border: 1px solid var(--cx-border-strong);
+  border-radius: 999px;
+  background: var(--cx-bg-sunken);
+  transition:
+    border-color 160ms ease-out,
+    box-shadow 160ms ease-out;
+}
+
+.gate-field:focus-within {
+  border-color: var(--cx-accent);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--cx-accent) 18%, transparent);
+}
+
+.gate-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0.45rem 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--cx-text);
+  font: 500 var(--cx-step-0) / 1.4 var(--cx-mono);
+  letter-spacing: 0.04em;
+}
+
+.gate-input::placeholder {
+  color: var(--cx-text-faint);
+  font-family: var(--cx-sans);
+  letter-spacing: 0;
+}
+
+.gate-go {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--cx-accent);
+  color: var(--cx-on-accent);
+  cursor: pointer;
+  transition:
+    transform 140ms ease-out,
+    opacity 140ms ease-out;
+}
+
+.gate-go .icon {
+  transition: transform 160ms ease-out;
+}
+
+.gate-go:hover .icon,
+.gate-go:focus-visible .icon {
+  transform: translateX(2px);
+}
+
+.gate-go:focus-visible {
+  outline: 2px solid var(--cx-accent);
+  outline-offset: 2px;
+}
+
+.gate-go:active {
+  transform: scale(0.94);
+}
+
+.gate-go:disabled {
+  cursor: default;
+}
+
+/* GitHub is being asked: the arrow keeps going. */
+.gate-card[data-state='busy'] .gate-go .icon {
+  animation: gate-send 0.9s ease-in-out infinite;
+}
+
+.gate-card[data-state='problem'] .gate-field {
+  border-color: var(--cx-danger);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--cx-danger) 16%, transparent);
+}
+
+.gate-card.is-refused .gate-field {
+  animation: gate-shake 380ms ease-out;
+}
+
+.gate-note {
+  min-height: 1.45em;
+  margin: -0.35rem 0 0;
+  color: var(--cx-text-faint);
+  font-size: var(--cx-step--1);
+  line-height: 1.45;
+  text-align: center;
+}
+
+.gate-note[data-state='problem'] {
+  color: var(--cx-danger);
+}
+
+.gate-note[data-state='ok'] {
+  color: var(--cx-ok);
+}
+
+.gate-new {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.3rem 0.65rem;
+  border-radius: 999px;
+  color: var(--cx-text-dim);
+  font-size: var(--cx-step--1);
+  text-decoration: none;
+  transition:
+    color 140ms ease-out,
+    background 140ms ease-out;
+}
+
+.gate-new:hover,
+.gate-new:focus-visible {
+  background: var(--cx-accent-soft);
+  color: var(--cx-accent);
+}
+
+.gate-new:focus-visible {
+  outline: 2px solid var(--cx-accent);
+  outline-offset: 2px;
+}
+
+@keyframes gate-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes gate-send {
+  0% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+
+  50% {
+    opacity: 0.35;
+    transform: translateX(5px);
+  }
+
+  100% {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes gate-shake {
+  0%,
+  100% {
+    transform: none;
+  }
+
+  20% {
+    transform: translateX(-7px);
+  }
+
+  40% {
+    transform: translateX(6px);
+  }
+
+  60% {
+    transform: translateX(-4px);
+  }
+
+  80% {
+    transform: translateX(2px);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

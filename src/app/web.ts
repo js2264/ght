@@ -14,7 +14,7 @@
  */
 
 import type { Layout } from '../model'
-import { GitHub, GitHubError } from '../engine/github'
+import { GitHub, GitHubError, unbound } from '../engine/github'
 import { GitHubEngine, type Config } from '../engine/sync'
 import { GraphQLHistory } from '../engine/remote-history'
 import { Registries } from '../engine/registries'
@@ -27,6 +27,11 @@ const LAYOUT = 'ght:web:layout'
 
 /** A token as GitHub writes them, and nothing that could carry anything else. */
 const TOKEN_SHAPE = /^[A-Za-z0-9_]{20,255}$/
+
+/** Whether a pasted text is shaped like a token, once trimmed: the sign-in sends it at once. */
+export function looksLikeToken(text: string): boolean {
+  return TOKEN_SHAPE.test(text.trim())
+}
 
 export function storedToken(): string | null {
   const token = readPref(TOKEN)
@@ -43,17 +48,17 @@ export function forgetToken(): void {
  * Check a pasted token with GitHub and keep it: the login it signs in as, or
  * why it was refused, in a sentence.
  */
-export async function signIn(pasted: string, fetcher: typeof fetch = fetch): Promise<{ ok: true; login: string } | { ok: false; message: string }> {
+export async function signIn(pasted: string, fetcher?: typeof fetch): Promise<{ ok: true; login: string } | { ok: false; message: string }> {
   const token = pasted.trim()
-  if (!TOKEN_SHAPE.test(token)) return { ok: false, message: 'That is not a GitHub token: it starts with ghp_ or github_pat_, and has no spaces.' }
+  if (!TOKEN_SHAPE.test(token)) return { ok: false, message: 'That is not a GitHub token.' }
   try {
-    const answer = await new GitHub({ token, browser: true, fetch: fetcher }).get<{ login?: unknown }>('/user')
+    const answer = await new GitHub({ token, browser: true, ...(fetcher === undefined ? {} : { fetch: fetcher }) }).get<{ login?: unknown }>('/user')
     const login = typeof answer.data.login === 'string' ? answer.data.login : ''
-    if (login === '') return { ok: false, message: 'GitHub did not say whom the token signs in as.' }
+    if (login === '') return { ok: false, message: 'GitHub did not say whose token this is.' }
     writePref(TOKEN, token)
     return { ok: true, login }
   } catch (error) {
-    if (error instanceof GitHubError && error.isAuth) return { ok: false, message: 'GitHub refused the token: it may have expired, or been revoked.' }
+    if (error instanceof GitHubError && error.isAuth) return { ok: false, message: 'GitHub refused this token.' }
     return { ok: false, message: error instanceof Error ? error.message : String(error) }
   }
 }
@@ -78,7 +83,7 @@ function storedLayout(): Layout {
 
 /** The engine, in this tab, with the token kept here. */
 export function browserEngine(token: string): GitHubEngine {
-  const fetcher = window.fetch.bind(window)
+  const fetcher = unbound()
   const engine = new GitHubEngine({
     token,
     browser: true,

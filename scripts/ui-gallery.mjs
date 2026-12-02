@@ -7,8 +7,10 @@
  *
  * The demo runs **still**, with its clock fixed (`?still&now=…`), so every
  * picture comes out the same twice and *4 min ago* is four minutes ago in all
- * of them. `GALLERY_URL` points it at another server — a `vite preview` of a
- * build, or a preview's address.
+ * of them. The demo is the development page's only (SPECS §2.2): a build has
+ * none, so this runs against `npm run dev`; `GALLERY_URL` points it at another
+ * dev server. The steps marked `signedOut` open the page as the site does with
+ * no token kept: the sign-in.
  *
  * Every step is taken in both themes. Console errors and failed requests are
  * printed at the end, and make the run exit 1.
@@ -243,12 +245,16 @@ const STEPS = [
       await page.waitForSelector('.modal-confirm input[aria-label="version"]')
     },
   },
+  // The site with no token kept: the sign-in and nothing else (SPECS §2.3).
+  { name: 'sign-in', signedOut: true },
   {
-    name: 'sign-in',
-    hash: 'commits',
+    name: 'sign-in-refused',
+    signedOut: true,
+    viewport: { width: 390, height: 760 },
     async act(page) {
-      await page.locator('.sign-in').click()
-      await page.waitForSelector('.modal-confirm')
+      await page.fill('.gate-input', 'not a token')
+      await page.press('.gate-input', 'Enter')
+      await page.waitForSelector('.gate-note[data-state="problem"]')
     },
   },
   { name: 'narrow', hash: 'pulls', viewport: { width: 1024, height: 760 } },
@@ -280,8 +286,9 @@ for (const step of STEPS) {
     })
     page.on('pageerror', (error) => problems.push(`${step.name}/${theme}: ${error.message}`))
     page.on('requestfailed', (request) => problems.push(`${step.name}/${theme}: ${request.url()} ${request.failure()?.errorText ?? ''}`))
-    await page.goto(`${base}?still&now=${NOW}&theme=${theme}#${step.hash}`, { waitUntil: 'networkidle' })
-    await page.waitForSelector('.repo-card')
+    // A step signed out opens the page as the site does with no token kept; every other, the demo.
+    await page.goto(step.signedOut === true ? `${base}?theme=${theme}` : `${base}?still&now=${NOW}&theme=${theme}#${step.hash}`, { waitUntil: 'networkidle' })
+    await page.waitForSelector(step.signedOut === true ? '.gate-input' : '.repo-card')
     if (step.act !== undefined) await step.act(page)
     await page.waitForTimeout(350)
     const file = join(out, `${String(index).padStart(2, '0')}-${step.name}-${theme}.png`)

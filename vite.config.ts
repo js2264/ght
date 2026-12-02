@@ -60,6 +60,11 @@ const config: UserConfig = {
   build: {
     target: 'es2022',
     sourcemap: true,
+    rollupOptions: {
+      // The demo is the development page's only (SPECS §2.2): no build runs it, so none keeps it.
+      // Its modules make their sample data at load, which Rollup would otherwise keep as side effects.
+      treeshake: { moduleSideEffects: (id) => !id.includes('/src/demo/') },
+    },
   },
   server: {
     proxy: API === '' ? undefined : { '/api': { target: API, changeOrigin: false } },

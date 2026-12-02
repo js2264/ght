@@ -8,9 +8,11 @@
  * - Everywhere else — the site, its archived copies, its previews, a plain
  *   `npm run dev` — there is no engine to mirror. Signed in with a token kept
  *   in this browser (src/app/web.ts, SPECS §2.3), the engine runs in the page;
- *   otherwise the demo does. `?still` stops the demo's simulation and
- *   `?now=<ISO>` fixes its clock, for pictures that must come out the same
- *   twice; `?demo` and `?still` show the demo whatever is kept.
+ *   otherwise there is nothing to show but the sign-in (`null`).
+ * - The demo (SPECS §2.2) is the development page's only: `?demo`, or
+ *   `?still` — the demo with its simulation stopped, and `?now=<ISO>` its
+ *   clock fixed, for pictures that must come out the same twice. The site's
+ *   build has no demo in it.
  */
 
 import type { Action, ActionResult, Change, ConfigPatch, Snapshot } from '../model'
@@ -181,19 +183,25 @@ class BrokenBridge implements EngineClient {
   }
 }
 
-export function connect(): EngineClient {
-  if (TARGET === 'desktop') return window.ghtDesktop !== undefined ? new DesktopClient(window.ghtDesktop) : new BrokenBridge()
-  if (TARGET === 'server' || DEV_API === 'server') return new ServerClient()
-  const params = new URLSearchParams(window.location.search)
-  const token = params.has('still') || params.has('demo') ? null : storedToken()
-  if (token !== null) {
-    const engine = browserEngine(token)
-    engine.start()
-    return engine
-  }
+/** The demo, on the development page (`?demo`, `?still`, `?now=`). */
+function startDemo(params: URLSearchParams): EngineClient {
   const at = params.get('now')
   if (at !== null && Number.isFinite(Date.parse(at))) fixClock(Date.parse(at))
   const demo = new DemoEngine({ still: params.has('still') })
   demo.start()
   return demo
+}
+
+/** The page's engine, or `null` on the site with no token kept: the sign-in, then. */
+export function connect(): EngineClient | null {
+  if (TARGET === 'desktop') return window.ghtDesktop !== undefined ? new DesktopClient(window.ghtDesktop) : new BrokenBridge()
+  if (TARGET === 'server' || DEV_API === 'server') return new ServerClient()
+  const params = new URLSearchParams(window.location.search)
+  // `import.meta.env.DEV` is false in every build: the demo is left out of the site's.
+  if (import.meta.env.DEV && (params.has('demo') || params.has('still'))) return startDemo(params)
+  const token = storedToken()
+  if (token === null) return null
+  const engine = browserEngine(token)
+  engine.start()
+  return engine
 }
