@@ -1,6 +1,13 @@
 {
-  "latest": "296ca19",
+  "latest": "c4d5c69",
   "versions": [
+    {
+      "commit": "c4d5c69",
+      "version": "0.1.0",
+      "date": "2026-12-02T08:32:13+01:00",
+      "subject": "Step 4: the inbox and the activity feed in the status bar, webhooks through gh (#4)",
+      "tag": ""
+    },
     {
       "commit": "296ca19",
       "version": "0.1.0",
