@@ -51,13 +51,5 @@
       "tag": ""
     }
   ],
-  "pulls": [
-    {
-      "number": 7,
-      "commit": "9bee5a5",
-      "title": "Step 6: the full-window Tree, working clones where git does the work, and every change a commit made",
-      "branch": "js/zen-bell-55rth9",
-      "date": "2026-12-02T18:03:44Z"
-    }
-  ]
+  "pulls": []
 }
