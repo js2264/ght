@@ -88,6 +88,8 @@ export class SidePanel {
   readonly body = el('div', { class: 'panel-column-body' })
 
   private readonly tab: HTMLButtonElement
+  private readonly head: HTMLElement
+  private readonly key: HTMLElement
   private collapsed: boolean
   private width: number
   private readonly listeners = new Set<(open: boolean) => void>()
@@ -118,11 +120,12 @@ export class SidePanel {
 
     const key = keyCap(spec.keys, 'panel-column-key')
     key.title = `Press ${spec.keys} to fold or open this panel`
+    this.key = key
 
     this.el = el(
       'aside',
       { class: `panel-column panel-column-${spec.side} panel-${spec.key.replace(/^ght:/, '')}`, attrs: { 'aria-label': spec.title } },
-      el('div', { class: 'panel-column-head' }, icon(spec.mark, { size: 13, class: 'panel-column-mark' }), el('h2', { class: 'panel-column-title', text: spec.title }), key, fold),
+      (this.head = el('div', { class: 'panel-column-head' }, icon(spec.mark, { size: 13, class: 'panel-column-mark' }), el('h2', { class: 'panel-column-title', text: spec.title }), key, fold)),
       this.body,
       resizeHandle({
         side: spec.side,
@@ -142,6 +145,11 @@ export class SidePanel {
     this.toggle = el('button', { class: 'btn btn-icon', type: 'button', attrs: { 'aria-label': `${spec.title} panel` } })
     this.toggle.addEventListener('click', () => this.fold(!this.collapsed))
     this.paint()
+  }
+
+  /** A control in the heading, beside its title: the Tree column's full-window button (SPECS §6.6). */
+  addHeadAction(node: HTMLElement): void {
+    this.head.insertBefore(node, this.key)
   }
 
   get isOpen(): boolean {

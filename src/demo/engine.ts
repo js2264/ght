@@ -23,6 +23,7 @@ import { demoQueues, demoRepos, DEPENDABOT, OWNER, rng, sha } from './data'
 import { demoGraph } from './graph'
 import { demoHooks, demoInbox, pullNotice, runNotice, sortNotices } from './inbox'
 import { checksOf, demoChecks, demoCounts } from './checks'
+import { DemoClones } from './working'
 
 /** Where the demo keeps the board's layout: this browser, as the site has no file to write. */
 const LAYOUT_KEY = 'ght:demo:layout'
@@ -85,12 +86,15 @@ export class DemoEngine implements EngineClient {
   /** The repositories whose made-up history was "cloned" already, this visit. */
   private readonly cloned = new Set<string>()
   private nextPull = 900
+  /** The made-up working clones (src/demo/working.ts). */
+  private readonly clones: DemoClones
 
   constructor(private readonly options: DemoOptions = {}) {
     const at = now()
     this.random = rng((options.seed ?? 2264) + 1)
     const repos = demoRepos(at, options.seed)
     const queues = demoQueues(at)
+    this.clones = new DemoClones(repos, now)
     this.state = {
       status: this.status(repos, at),
       repos,
@@ -100,6 +104,7 @@ export class DemoEngine implements EngineClient {
       layout: readLayout(options.still === true),
       graph: null,
       inbox: demoInbox(at, repos, queues),
+      working: null,
     }
   }
 
@@ -122,6 +127,18 @@ export class DemoEngine implements EngineClient {
       }
     }
     if (patch.owners !== undefined) this.publish({ type: 'status', status: { ...this.state.status, owners: patch.owners } })
+    if (typeof patch.clones === 'string' && patch.clones.trim() !== '') {
+      this.clones.folder = patch.clones.trim()
+      this.publish({ type: 'status', status: this.status(this.state.repos, now()) })
+    }
+    // A folder or a rule for branches moved: the selected clone is drawn again.
+    if (patch.layout !== undefined || patch.clones !== undefined) this.followWorking()
+  }
+
+  /** The selected repository's working clone, made up (src/demo/working.ts). */
+  private followWorking(): void {
+    const state = this.focused === null ? undefined : this.state.repos.find((each) => each.repo.key === this.focused)
+    this.publish({ type: 'working', working: state === undefined ? null : this.clones.working(state, this.state.layout) })
   }
 
   /**
@@ -150,6 +167,29 @@ export class DemoEngine implements EngineClient {
             : { ...run, state: 'queued', attempt: run.attempt + 1, updatedAt: stamp, startedAt: stamp, jobs: { done: 0, total: run.jobs?.total ?? 3, failed: 0 } }
         change({ ...state, runs: state.runs.map((each) => (each.id === run.id ? moved : each)) })
         return sample(action.kind === 'cancel-run' ? `${run.name} #${run.number} is cancelled.` : `The failed jobs of ${run.name} #${run.number} are running again.`)
+      }
+      case 'commit': {
+        const commit = state === undefined ? null : this.clones.detail(state, action.sha)
+        return commit === null ? refuse('ght does not know that commit.') : Promise.resolve({ ok: true, message: '', commit })
+      }
+      case 'diff': {
+        const diff = state === undefined ? null : this.clones.diff(state, action.sha, action.path)
+        return diff === null ? refuse(`${action.path} did not change in that commit.`) : Promise.resolve({ ok: true, message: '', diff })
+      }
+      case 'blob': {
+        const blob = state === undefined ? null : this.clones.blob(state, action.ref, action.path)
+        return blob === null ? refuse(`${action.path} is not in that commit.`) : Promise.resolve({ ok: true, message: '', blob })
+      }
+      case 'git': {
+        if (state === undefined) return refuse('No repository was named.')
+        try {
+          const message = this.clones.run(state, action.git)
+          this.publish({ type: 'status', status: this.status(this.state.repos, now()) })
+          if (this.focused === action.repo) this.followWorking()
+          return Promise.resolve({ ok: true, message: `${message} A sample: the demo runs no git.` })
+        } catch (error) {
+          return refuse(error instanceof Error ? error.message : String(error))
+        }
       }
       case 'checks': {
         const checks = state === undefined ? null : demoChecks(state, action.sha)
@@ -231,7 +271,10 @@ export class DemoEngine implements EngineClient {
     const moved = key !== this.focused
     this.focused = key
     this.publish({ type: 'status', status: this.status(this.state.repos, now()) })
-    if (moved) this.followGraph()
+    if (moved) {
+      this.followGraph()
+      this.followWorking()
+    }
   }
 
   /**
@@ -287,6 +330,7 @@ export class DemoEngine implements EngineClient {
       hot,
       configPath: '',
       hooks: demoHooks(repos),
+      clones: { able: true, folder: this.clones.folder, repos: this.clones.repos(), absent: null },
     }
   }
 
@@ -314,6 +358,9 @@ export class DemoEngine implements EngineClient {
         break
       case 'inbox':
         this.state = { ...this.state, inbox: change.inbox }
+        break
+      case 'working':
+        this.state = { ...this.state, working: change.working }
         break
       default:
         break

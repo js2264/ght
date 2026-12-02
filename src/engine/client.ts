@@ -48,6 +48,9 @@ export const EMPTY_QUEUES: Queues = { review: [], elsewhere: [], loaded: false }
 export const EMPTY_INBOX: Inbox = { notices: [], more: false, loaded: false, problem: null }
 
 /** Webhooks as an engine that forwards none says them: off, until the configuration asks (SPECS §3.7). */
+/** No folder for working clones chosen yet (SPECS §3.9). */
+export const NO_CLONES: EngineStatus['clones'] = { able: false, folder: null, repos: [], absent: null }
+
 export const NO_HOOKS: Hooks = { state: 'off', message: 'Not asked for: every change is heard at the next poll.', limit: 0, repos: [] }
 
 export function emptyStatus(source: 'github' | 'demo'): EngineStatus {
@@ -64,11 +67,12 @@ export function emptyStatus(source: 'github' | 'demo'): EngineStatus {
     hot: 0,
     configPath: '',
     hooks: NO_HOOKS,
+    clones: NO_CLONES,
   }
 }
 
 export function emptySnapshot(source: 'github' | 'demo'): Snapshot {
-  return { status: emptyStatus(source), repos: [], queues: EMPTY_QUEUES, layout: DEFAULT_LAYOUT, graph: null, inbox: EMPTY_INBOX }
+  return { status: emptyStatus(source), repos: [], queues: EMPTY_QUEUES, layout: DEFAULT_LAYOUT, graph: null, inbox: EMPTY_INBOX, working: null }
 }
 
 /**
@@ -93,6 +97,8 @@ export function applyChange(snapshot: Snapshot, change: Change): Snapshot {
       return { ...snapshot, graph: change.graph }
     case 'inbox':
       return { ...snapshot, inbox: change.inbox }
+    case 'working':
+      return { ...snapshot, working: change.working }
     case 'drop':
       return { ...snapshot, repos: snapshot.repos.filter((state) => state.repo.key !== change.key) }
     case 'repo':

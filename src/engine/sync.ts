@@ -20,7 +20,7 @@
  * right; the view rebuilds one card.
  */
 
-import type { Action, ActionResult, Budget, Change, ConfigPatch, EngineStatus, Graph, GraphBranch, HookRepo, Hooks, Layout, PackageInfo, Person, Pull, Queues, Repo, RepoState, Snapshot } from '../model'
+import type { Action, ActionResult, Budget, Change, CommitDetail, CommitFile, ConfigPatch, EngineStatus, GitOp, Graph, GraphBranch, HookRepo, Hooks, Layout, PackageInfo, Person, Pull, Queues, Repo, RepoState, Snapshot, Working } from '../model'
 import { REPO_KEY, activityOf, emptyState, repoKey } from '../model'
 import { isOnBoard, normalizeLayout } from '../layout'
 import { NO_HOOKS, applyChange, emptySnapshot, type EngineClient } from './client'
@@ -29,7 +29,9 @@ import type { HistoryStore } from './history'
 import { MAX_HOOKS, hookNews, type Forwarder } from './hooks'
 import { checkAction } from './actions'
 import { WORKFLOW_FILE_QUERY, dispatchInputs } from './workflows'
-import { CHECKS_QUERY, INFO_QUERY, PULLS_QUERY, REFS_QUERY, UNRELEASED_QUERY, graphChecks, graphBranches, graphInfo, graphPulls, graphUnreleased, restIssues, restJobs, restNotices, restPerson, restReleases, restRepo, restRuns, restWorkflows, searchPull } from './map'
+import { CHECKS_QUERY, INFO_QUERY, PULLS_QUERY, REFS_QUERY, UNRELEASED_QUERY, graphChecks, graphBranches, graphInfo, graphPulls, graphUnreleased, restCommit, restCommitFiles, restIssues, restJobs, restNotices, restPerson, restReleases, restRepo, restRuns, restWorkflows, searchPull } from './map'
+import { MOST_BLOB, REACHES_GITHUB, readBlob, type Identity, type WorkingStore } from './working'
+import { imageType } from '../diff'
 import { Registries } from './registries'
 import { drawsRef, judgeBranches, maskSignature } from '../branches'
 import { budgetFactor, nextDue, tierOf, type Part } from './schedule'
@@ -44,6 +46,8 @@ export interface Config {
   exclude: string[]
   /** How many of the repositories you administer have their webhooks forwarded; 0 or none: no forwarding (SPECS §3.7). */
   webhooks?: number
+  /** The folder working clones are made in (SPECS §3.9): absolute, or under `~`; none until chosen. */
+  clones?: string
 }
 
 export interface EngineOptions {
@@ -66,6 +70,9 @@ export interface EngineOptions {
   browser?: boolean
   /** Why this engine forwards no webhooks, when it cannot: said where the configuration asks for some. */
   hooksAbsent?: string
+  /** Working clones (SPECS §3.9): the host runs git in them; none, and `workingAbsent` says why. */
+  working?: WorkingStore
+  workingAbsent?: string
 }
 
 const SECOND = 1000
@@ -85,6 +92,11 @@ const HOUR = 60 * MINUTE
 const GRAPH_COMMITS = 300
 /** A selection held this long is cloned or fetched: walking the board with `j` clones nothing on the way. */
 const GRAPH_AFTER = 400
+/** The selected repository's working clone is read again this often while it is selected: its files change outside ght. */
+const WORKING_EVERY = 10 * SECOND
+/** A folder for working clones as the configuration may name one: absolute, or under `~`. */
+const FOLDER = /^(?:\/|~\/|~$)[^\u0000\n\r]{0,1023}$/
+
 /** A failed read of a repository's info is tried again after this long. */
 const INFO_RETRY = 10 * MINUTE
 /** How often the registries are asked about a repository's packages, by how lately it moved; the selected one, a quarter of an hour. */
@@ -133,6 +145,15 @@ export class GitHubEngine implements EngineClient {
   private readonly infoOwed = new Set<string>()
   /** Whether webhooks can be forwarded here: unknown until asked, then `null` or why not. */
   private hookReason: string | null | undefined = undefined
+  /** The selected repository's working clone (SPECS §3.9): when it was last read, a read under way, one owed, an operation running. */
+  private workingAt = 0
+  private workingReading = false
+  private workingOwed = false
+  private workingOp: { key: string; message: string } | null = null
+  /** The repositories that have a working clone in the folder. */
+  private readonly cloned = new Set<string>()
+  /** The files GitHub listed for the last commits read, with their patches, for the diffs asked of them next. */
+  private readonly commitFiles = new Map<string, Array<CommitFile & { patch: string | null }>>()
   private hookChecking = false
   private pausedUntil = 0
   private statusQueued = false
@@ -150,10 +171,11 @@ export class GitHubEngine implements EngineClient {
     const empty = emptySnapshot('github')
     this.state = {
       ...empty,
-      status: { ...empty.status, configPath: options.configPath ?? '', owners: options.config.owners, include: options.config.include, exclude: options.config.exclude, hooks: { ...NO_HOOKS, limit: hookLimit(options.config) } },
+      status: { ...empty.status, configPath: options.configPath ?? '', owners: options.config.owners, include: options.config.include, exclude: options.config.exclude, hooks: { ...NO_HOOKS, limit: hookLimit(options.config) }, clones: { able: false, folder: null, repos: [], absent: null } },
       layout: normalizeLayout(options.layout ?? empty.layout),
     }
     options.hooks?.listen({ event: (key, payload) => this.onHook(key, payload), state: (key, state, message) => this.onHookState(key, state, message) })
+    this.state.status.clones = this.clonesStatus()
   }
 
   /**
@@ -197,6 +219,18 @@ export class GitHubEngine implements EngineClient {
       this.setStatus({ owners: config.owners.length > 0 ? config.owners : this.state.status.owners, include: config.include, exclude: config.exclude })
     }
     if (webhooks !== null && webhooks !== hookLimit(config)) config.webhooks = webhooks
+    // The folder for working clones: absolute or under ~, or empty for none.
+    if (typeof patch.clones === 'string') {
+      const folder = patch.clones.trim()
+      if ((folder === '' || FOLDER.test(folder)) && folder !== (config.clones ?? '')) {
+        if (folder === '') delete config.clones
+        else config.clones = folder
+        this.cloned.clear()
+        this.setStatus({ clones: this.clonesStatus() })
+        void this.scanClones()
+        if (this.focused !== null) void this.readWorking(this.focused)
+      }
+    }
     // What is on the board, or how many may be forwarded, may have moved.
     if (webhooks !== null || patch.layout !== undefined) this.pickHooks()
     this.options.persist?.(config, this.state.layout)
@@ -234,7 +268,10 @@ export class GitHubEngine implements EngineClient {
       if (this.hookReason !== null) this.hookReason = undefined
       if (this.pausedUntil !== Number.POSITIVE_INFINITY) this.pausedUntil = 0
     }
-    if (this.focused !== null && keys.includes(this.focused)) this.followGraph(false)
+    if (this.focused !== null && keys.includes(this.focused)) {
+      this.followGraph(false)
+      void this.readWorking(this.focused)
+    }
   }
 
   focus(key: string | null): void {
@@ -242,7 +279,12 @@ export class GitHubEngine implements EngineClient {
     this.focused = key
     if (key !== null) for (const part of ['runs', 'jobs'] as Part[]) this.last.set(id(key, part), 0)
     this.setStatus({})
-    if (moved) this.followGraph(true)
+    if (moved) {
+      this.followGraph(true)
+      // Another repository's clone is never shown for this one, even for the moment a read takes.
+      if (this.state.working !== null) this.publish({ type: 'working', working: null })
+      if (key !== null) void this.readWorking(key)
+    }
   }
 
   // ---- the actions (SPECS §3.8) -----------------------------------------------
@@ -256,6 +298,7 @@ export class GitHubEngine implements EngineClient {
   async act(value: unknown): Promise<ActionResult> {
     const action = checkAction(value, (key) => this.get(key) !== undefined)
     if (typeof action === 'string') return { ok: false, message: action }
+    if (action.kind === 'git') return this.git(action.repo, action.git)
     try {
       return await this.perform(action)
     } catch (error) {
@@ -281,6 +324,36 @@ export class GitHubEngine implements EngineClient {
         poll(action.repo, 'runs', 4000)
         return { ok: true, message: action.kind === 'cancel-run' ? `${name} is being cancelled.` : `The failed jobs of ${name} are running again.` }
       }
+      case 'commit': {
+        // Questions too (SPECS §3.10): a commit, whole — from the working clone when it has it, unpushed ones too, else from GitHub.
+        const local = await this.cloneWith(action.repo, action.sha)
+        if (local !== null) return { ok: true, message: '', commit: await local.store.show(local.folder, action.repo, action.sha, this.get(action.repo)?.repo.url ?? `https://github.com/${action.repo}`) }
+        return { ok: true, message: '', commit: (await this.githubCommit(action.repo, action.sha)).detail }
+      }
+      case 'diff': {
+        const local = await this.cloneWith(action.repo, action.sha)
+        if (local !== null) return { ok: true, message: '', diff: await local.store.diff(local.folder, action.repo, action.sha, action.path) }
+        const files = this.commitFiles.get(`${action.repo}@${action.sha}`) ?? (await this.githubCommit(action.repo, action.sha)).files
+        const file = files.find((each) => each.path === action.path)
+        if (file === undefined) return { ok: false, message: `${action.path} is not among the files GitHub lists for that commit.` }
+        // GitHub leaves a patch out for a binary file, a rename with nothing changed, and a diff past its limits.
+        const changes = file.additions + file.deletions
+        return { ok: true, message: '', diff: { path: file.path, from: file.from, status: file.status, patch: file.patch, binary: file.patch === null && changes === 0 && file.status !== 'renamed', tooLarge: file.patch === null && changes > 0, additions: file.additions, deletions: file.deletions } }
+      }
+      case 'blob': {
+        const local = await this.cloneWith(action.repo, action.ref)
+        if (local !== null) return { ok: true, message: '', blob: await local.store.blob(local.folder, action.repo, action.ref, action.path) }
+        const answer = await this.github.get<Record<string, unknown>>(`/repos/${action.repo}/contents/${action.path.split('/').map(encodeURIComponent).join('/')}?ref=${action.ref}`)
+        const data = typeof answer.data === 'object' && answer.data !== null && !Array.isArray(answer.data) ? answer.data : {}
+        if (data['type'] !== 'file') return { ok: false, message: `${action.path} is not a file at that commit.` }
+        const size = Number(data['size']) || 0
+        // Past a megabyte GitHub sends no content here; past ght's own limit it is not read.
+        const content = typeof data['content'] === 'string' && data['encoding'] === 'base64' && data['content'] !== '' ? data['content'].replace(/\s+/g, '') : null
+        if (content === null || size > MOST_BLOB) return { ok: true, message: '', blob: { path: action.path, ref: action.ref, text: null, binary: false, size, tooLarge: true, image: null } }
+        return { ok: true, message: '', blob: readBlob(action.path, action.ref, content, size, imageType(action.path)) }
+      }
+      case 'git':
+        return this.git(action.repo, action.git)
       case 'checks': {
         // A question, not an action: a commit's checks, for the hover over its ring.
         const [owner, name] = action.repo.split('/')
@@ -414,6 +487,8 @@ export class GitHubEngine implements EngineClient {
     }
     if (now - this.queuesAt > QUEUES_EVERY) void this.queues()
     if (now - this.inboxAt > this.inboxEvery) void this.inbox()
+    const working = this.state.working
+    if (working !== null && working.key === this.focused && working.state === 'ready' && now - this.workingAt > WORKING_EVERY) void this.readWorking(working.key)
 
     const factor = this.factor()
     if (!Number.isFinite(factor)) {
@@ -623,6 +698,8 @@ export class GitHubEngine implements EngineClient {
       this.discoveredAt = Date.now()
       this.trouble.owners = refused.length === 0 ? '' : `Could not list the repositories of ${refused.join('; ')}.`
       this.setStatus({ owners, me, lastSync: new Date().toISOString() })
+      // Which of them have a working clone already, made earlier or by hand.
+      void this.scanClones()
       this.recompute()
       this.pickHooks()
     } catch (error) {
@@ -1013,6 +1090,202 @@ export class GitHubEngine implements EngineClient {
     }
   }
 
+  // ---- a commit, read whole (SPECS §3.10) -----------------------------------------------
+
+  /** The working clone that has a commit, if one does: the commit is read there, unpushed ones too. */
+  private async cloneWith(key: string, sha: string): Promise<{ store: WorkingStore; folder: string } | null> {
+    const store = this.options.working
+    const folder = this.clonesFolder()
+    if (store === undefined || folder === null || this.workingReason() !== null) return null
+    return (await store.hasCommit(folder, key, sha).catch(() => false)) ? { store, folder } : null
+  }
+
+  /**
+   * A commit as GitHub lists it: three hundred files a page, page after page
+   * up to the three thousand GitHub lists at most, each with its patch where
+   * GitHub gives one. The pages are conditional, as every GET is, and the files
+   * are kept for the last commits read, for the diffs asked of them next.
+   */
+  private async githubCommit(key: string, sha: string): Promise<{ detail: CommitDetail; files: Array<CommitFile & { patch: string | null }> }> {
+    const url = this.get(key)?.repo.url ?? `https://github.com/${key}`
+    let next: string | null = `/repos/${key}/commits/${sha}`
+    let first: unknown = null
+    const files: Array<CommitFile & { patch: string | null }> = []
+    for (let page = 0; next !== null && page < 10; page += 1) {
+      const answer: { data: unknown; next: string | null } = await this.github.get<unknown>(next)
+      if (first === null) first = answer.data
+      files.push(...restCommitFiles(answer.data))
+      next = answer.next
+    }
+    const detail = restCommit(first, url)
+    if (detail === null) throw new Error('GitHub did not say what that commit is.')
+    const held = `${key}@${detail.sha}`
+    this.commitFiles.delete(held)
+    this.commitFiles.set(held, files)
+    for (const old of this.commitFiles.keys()) if (this.commitFiles.size > 24) this.commitFiles.delete(old)
+    return { detail: { ...detail, files: files.map(({ patch: _patch, ...file }) => file), more: next !== null }, files }
+  }
+
+  // ---- working clones (SPECS §3.9) --------------------------------------------------
+
+  /** The folder working clones are made in, or `null`: none chosen. */
+  private clonesFolder(): string | null {
+    const folder = this.options.config.clones?.trim() ?? ''
+    return folder === '' ? null : folder
+  }
+
+  /** Why no working clone can be made here, or `null`. */
+  private workingReason(): string | null {
+    if (this.options.working === undefined) return this.options.workingAbsent ?? 'This engine keeps no working clones.'
+    if (this.clonesFolder() === null) return 'Choose a folder for working clones in Settings: ght makes them there, one per repository.'
+    return null
+  }
+
+  private clonesStatus(): EngineStatus['clones'] {
+    return { able: this.options.working !== undefined, folder: this.clonesFolder(), repos: [...this.cloned].sort(), absent: this.workingReason() }
+  }
+
+  /** Which tracked repositories have a clone in the folder: asked after discovery, and when the folder changes. */
+  private async scanClones(): Promise<void> {
+    const store = this.options.working
+    const folder = this.clonesFolder()
+    if (store === undefined || folder === null) return
+    const found = new Set<string>()
+    for (const state of this.state.repos) if (await store.has(folder, state.repo.key).catch(() => false)) found.add(state.repo.key)
+    if (folder !== this.clonesFolder()) return
+    if ([...found].sort().join() === [...this.cloned].sort().join()) return
+    this.cloned.clear()
+    for (const key of found) this.cloned.add(key)
+    this.setStatus({ clones: this.clonesStatus() })
+  }
+
+  private noteCloned(key: string, has: boolean): void {
+    if (this.cloned.has(key) === has) return
+    if (has) this.cloned.add(key)
+    else this.cloned.delete(key)
+    this.setStatus({ clones: this.clonesStatus() })
+  }
+
+  private bareWorking(key: string, state: Working['state'], message: string, path = ''): Working {
+    return { key, path, state, message, branch: null, head: null, upstream: null, branches: [], remote: [], tags: [], files: [], moreFiles: 0, stashes: [], operation: null, commits: [], truncated: false, progress: null, readAt: null }
+  }
+
+  private publishWorking(working: Working): void {
+    if (working.key !== this.focused) return
+    // While an operation runs, what is read says so.
+    const op = this.workingOp
+    this.publish({ type: 'working', working: op !== null && op.key === working.key && working.state === 'ready' ? { ...working, state: 'busy', message: op.message } : working })
+  }
+
+  /** Who a commit is by when the reader's own git names nobody: their GitHub login. */
+  private identity(): Identity | null {
+    const me = this.state.status.me
+    if (me?.login === null || me?.login === undefined) return null
+    return { name: me.name === '' || me.name === me.login ? me.login : me.name, email: `${me.login}@users.noreply.github.com` }
+  }
+
+  /** Read the selected repository's working clone, if there is one, and send it. */
+  private async readWorking(key: string): Promise<void> {
+    if (this.focused !== key) return
+    if (this.workingReading) {
+      this.workingOwed = true
+      return
+    }
+    this.workingReading = true
+    this.workingAt = Date.now()
+    const store = this.options.working
+    const folder = this.clonesFolder()
+    let path = ''
+    try {
+      const reason = this.workingReason() ?? (await store?.available()) ?? null
+      if (store === undefined || folder === null || reason !== null) {
+        this.publishWorking(this.bareWorking(key, 'unavailable', reason ?? ''))
+        return
+      }
+      path = store.where(folder, key)
+      if (!(await store.has(folder, key))) {
+        this.noteCloned(key, false)
+        this.publishWorking(this.bareWorking(key, 'absent', `No working clone of ${key} yet: one would be made at ${path}.`, path))
+        return
+      }
+      this.noteCloned(key, true)
+      const state = this.get(key)
+      const read = await store.read(folder, key, {
+        limit: GRAPH_COMMITS,
+        // GitHub's branches as the clone fetched them, judged by the board's rule as the history's are.
+        choose: (remote) => {
+          if (state === undefined) return remote
+          const judged = judgeBranches(remote.map((ref) => ({ ...ref, kind: 'branch' as const })), key, state.repo.defaultBranch, this.state.layout)
+          return remote.filter((ref) => judged.find((branch) => branch.name === ref.name)?.hiddenBy === null)
+        },
+      })
+      this.publishWorking({ key, path, state: 'ready', message: '', ...read, progress: null, readAt: new Date().toISOString() })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      this.options.log?.(`${key} working clone: ${message}`)
+      this.publishWorking(this.bareWorking(key, 'failed', message, path))
+    } finally {
+      this.workingReading = false
+      if (this.workingOwed) {
+        this.workingOwed = false
+        if (this.focused !== null) void this.readWorking(this.focused)
+      }
+    }
+  }
+
+  /**
+   * Do a git operation in a repository's working clone (SPECS §3.9), checked
+   * already (src/engine/working.ts): make or delete the clone, or one
+   * operation in it; then read it again. What reaches GitHub has GitHub
+   * polled again, and the history fetched.
+   */
+  private async git(key: string, op: GitOp): Promise<ActionResult> {
+    const store = this.options.working
+    const folder = this.clonesFolder()
+    const reason = this.workingReason()
+    const state = this.get(key)
+    if (store === undefined || folder === null || reason !== null || state === undefined) return { ok: false, message: reason ?? `${key} is not a repository ght tracks.` }
+    const path = store.where(folder, key)
+    this.workingOp = { key, message: BUSY_WORDS[op.op] }
+    const shown = this.state.working
+    if (shown !== null && shown.key === key && op.op !== 'clone') this.publishWorking({ ...shown, state: 'ready' })
+    try {
+      let message: string
+      if (op.op === 'clone') {
+        const cloning = this.bareWorking(key, 'cloning', `Cloning ${key} into ${path}…`, path)
+        this.publishWorking(cloning)
+        let step = -1
+        await store.clone(folder, key, (fraction) => {
+          const now = fraction === null ? -1 : Math.floor(fraction * 10)
+          if (now === step) return
+          step = now
+          this.publishWorking({ ...cloning, progress: fraction })
+        })
+        this.noteCloned(key, true)
+        message = `Cloned ${key} into ${path}.`
+      } else if (op.op === 'remove') {
+        await store.remove(folder, key)
+        this.noteCloned(key, false)
+        message = `Deleted the working clone of ${key}, every file of it.`
+      } else {
+        message = await store.run(folder, key, op, { defaultBranch: state.repo.defaultBranch, identity: this.identity() })
+      }
+      if (REACHES_GITHUB.has(op.op)) {
+        for (const part of ['branches', 'pulls', 'releases'] as Part[]) this.last.set(id(key, part), 0)
+        this.stale.branches.add(key)
+        if (this.focused === key) this.followGraph(false)
+      }
+      return { ok: true, message }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      this.options.log?.(`${key} ${op.op}: ${message}`)
+      return { ok: false, message }
+    } finally {
+      this.workingOp = null
+      if (this.focused === key) void this.readWorking(key)
+    }
+  }
+
   private async runs(key: string): Promise<void> {
     const state = this.get(key)
     if (state === undefined) return
@@ -1069,6 +1342,38 @@ export function parseRepoKey(text: string): string | null {
 function hookLimit(config: Config): number {
   const limit = config.webhooks ?? 0
   return Number.isInteger(limit) ? Math.min(MAX_HOOKS, Math.max(0, limit)) : 0
+}
+
+/** What the full-window Tree says while an operation runs. */
+const BUSY_WORDS: Record<GitOp['op'], string> = {
+  clone: 'Cloning…',
+  remove: 'Deleting the clone…',
+  fetch: 'Fetching from GitHub…',
+  pull: 'Pulling from GitHub…',
+  push: 'Pushing to GitHub…',
+  switch: 'Switching branch…',
+  checkout: 'Checking out…',
+  'branch-create': 'Making the branch…',
+  'branch-rename': 'Renaming the branch…',
+  'branch-delete': 'Deleting the branch…',
+  'branch-delete-remote': 'Deleting the branch on GitHub…',
+  merge: 'Merging…',
+  'cherry-pick': 'Cherry-picking…',
+  revert: 'Reverting…',
+  abort: 'Aborting…',
+  continue: 'Continuing…',
+  resolve: 'Resolving…',
+  'tag-create': 'Tagging…',
+  'tag-delete': 'Deleting the tag…',
+  'tag-push': 'Pushing the tag…',
+  reset: 'Resetting…',
+  stash: 'Stashing…',
+  'stash-apply': 'Applying the stash…',
+  'stash-drop': 'Dropping the stash…',
+  stage: 'Staging…',
+  unstage: 'Unstaging…',
+  discard: 'Discarding…',
+  commit: 'Committing…',
 }
 
 /** How a card says which part could not be read. */

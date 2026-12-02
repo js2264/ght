@@ -50,6 +50,8 @@ export const KEYS = {
   /** The status bar's two panels (SPECS §6.3): `n` for notifications, `f` for the feed. */
   inbox: 'n',
   feed: 'f',
+  /** The full-window Tree (SPECS §6.6): the history, across the window. */
+  tree: 'g',
 } as const
 
 export type KeyName = keyof typeof KEYS

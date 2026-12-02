@@ -8,7 +8,7 @@
  * that says less, never a card that throws.
  */
 
-import type { Branch, CheckCounts, CheckItem, Commit, Issue, Label, Notice, NoticeKind, NoticeReason, Person, Pull, Release, Repo, RepoInfo, ReviewState, Run, Unreleased, Workflow } from '../model'
+import type { Branch, CheckCounts, CheckItem, Commit, CommitDetail, CommitFile, Issue, Label, Notice, NoticeKind, NoticeReason, Person, Pull, Release, Repo, RepoInfo, ReviewState, Run, Unreleased, Workflow } from '../model'
 import { NOBODY, REPO_KEY, repoKey } from '../model'
 import { detectPackages } from './packages'
 import { rollupState, runState } from './states'
@@ -661,4 +661,69 @@ export function graphChecks(data: unknown): CheckItem[] {
       return null
     })
     .filter((item): item is CheckItem => item !== null)
+}
+
+// ---- one commit, whole (SPECS §6.6) --------------------------------------------------
+
+const FILE_STATES: CommitFile['status'][] = ['added', 'modified', 'removed', 'renamed', 'copied', 'changed', 'unchanged']
+
+/**
+ * `GET /repos/{owner}/{repo}/commits/{sha}`: the message, who wrote it and
+ * when, its parents, and its files with what changed in each — GitHub lists
+ * three hundred at most in one answer, and `more` says when there are more.
+ */
+/** A commit's files as GitHub lists them, each with its patch where GitHub gives one. */
+export function restCommitFiles(value: unknown): Array<CommitFile & { patch: string | null }> {
+  return list(obj(value)['files'])
+    .map(obj)
+    .map((file) => {
+      const status = str(file['status']) as CommitFile['status']
+      const patch = file['patch']
+      return {
+        path: str(file['filename']),
+        from: str(file['previous_filename']) || null,
+        status: FILE_STATES.includes(status) ? status : 'changed',
+        additions: Number(file['additions']) || 0,
+        deletions: Number(file['deletions']) || 0,
+        patch: typeof patch === 'string' ? patch : null,
+      }
+    })
+    .filter((file) => file.path !== '')
+}
+
+export function restCommit(value: unknown, repoUrl: string): CommitDetail | null {
+  const data = obj(value)
+  const sha = str(data['sha'])
+  if (!/^[0-9a-f]{40,64}$/.test(sha)) return null
+  const commit = obj(data['commit'])
+  const author = obj(commit['author'])
+  const committer = obj(commit['committer'])
+  const login = restPerson(data['author'])
+  const person: Person = login.login === null ? { ...NOBODY, name: str(author['name']) || 'unknown' } : { ...login, name: str(author['name']) || login.name }
+  const files = list(data['files']).map(obj).map((file): CommitFile => {
+    const status = str(file['status']) as CommitFile['status']
+    return {
+      path: str(file['filename']),
+      from: str(file['previous_filename']) || null,
+      status: FILE_STATES.includes(status) ? status : 'changed',
+      additions: Number(file['additions']) || 0,
+      deletions: Number(file['deletions']) || 0,
+    }
+  })
+  const stats = obj(data['stats'])
+  return {
+    sha,
+    message: str(commit['message']),
+    author: person,
+    authoredAt: str(author['date']),
+    committedAt: str(committer['date']),
+    parents: list(data['parents']).map((parent) => str(obj(parent)['sha'])).filter((parent) => /^[0-9a-f]{40,64}$/.test(parent)),
+    files: files.filter((file) => file.path !== ''),
+    more: files.length >= 300,
+    additions: Number(stats['additions']) || 0,
+    deletions: Number(stats['deletions']) || 0,
+    url: `${repoUrl}/commit/${sha}`,
+    source: 'github',
+    base: list(data['parents']).map((parent) => str(obj(parent)['sha'])).find((parent) => /^[0-9a-f]{40,64}$/.test(parent)) ?? null,
+  }
 }

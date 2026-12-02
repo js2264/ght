@@ -32,4 +32,9 @@ contextBridge.exposeInMainWorld('ghtDesktop', {
     // Passed as data, and answered with what happened: the main process checks it (src/engine/actions.ts).
     act: (action: unknown): Promise<unknown> => ipcRenderer.invoke(CHANNELS.act, typeof action === 'object' && action !== null ? JSON.parse(JSON.stringify(action)) : {}),
   },
+  // The system's folder dialog, for the working clones' folder (SPECS §3.9): a path, or null when none was chosen.
+  chooseFolder: async (): Promise<string | null> => {
+    const path: unknown = await ipcRenderer.invoke(CHANNELS.chooseFolder)
+    return typeof path === 'string' && path.startsWith('/') ? path : null
+  },
 })

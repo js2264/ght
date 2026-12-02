@@ -21,8 +21,16 @@ function lines(text: string): string[] {
     .filter((line) => line !== '')
 }
 
-export function openSettings(snapshot: Snapshot, save: (patch: ConfigPatch) => void): void {
+export function openSettings(snapshot: Snapshot, save: (patch: ConfigPatch) => void, chooseFolder: (() => Promise<string | null>) | null = null): void {
   const demo = snapshot.status.source === 'demo'
+  const clones = snapshot.status.clones
+  const folder = el('input', { class: 'cx-input settings-folder', type: 'text', value: clones.folder ?? '', placeholder: '~/Code/ght', attrs: { spellcheck: 'false', autocapitalize: 'off', 'aria-label': 'Folder for working clones', ...(clones.able ? {} : { disabled: '' }) } })
+  const choose = chooseFolder === null || !clones.able ? null : el('button', { class: 'btn btn-small', type: 'button', text: 'choose…', title: 'Choose the folder in the system’s dialog' })
+  choose?.addEventListener('click', () => {
+    void chooseFolder?.().then((path) => {
+      if (path !== null) folder.value = path
+    })
+  })
   const owners = el('textarea', { class: 'cx-textarea settings-list', attrs: { rows: '3', spellcheck: 'false', 'aria-label': 'Owners' }, value: snapshot.status.owners.join('\n') })
   const include = el('textarea', { class: 'cx-textarea settings-list', attrs: { rows: '3', spellcheck: 'false', 'aria-label': 'Included repositories' }, value: snapshot.status.include.join('\n') })
   const exclude = el('textarea', { class: 'cx-textarea settings-list', attrs: { rows: '3', spellcheck: 'false', 'aria-label': 'Excluded repositories' }, value: snapshot.status.exclude.join('\n') })
@@ -43,6 +51,7 @@ export function openSettings(snapshot: Snapshot, save: (patch: ConfigPatch) => v
         const hooks = Number(forwarded.value)
         save({
           ...(demo ? {} : { owners: lines(owners.value), include: lines(include.value), exclude: lines(exclude.value), webhooks: Number.isInteger(hooks) && hooks >= 0 && hooks <= MAX_HOOKS ? hooks : snapshot.status.hooks.limit }),
+          ...(clones.able && folder.value.trim() !== (clones.folder ?? '') ? { clones: folder.value.trim() } : {}),
           layout: {
             ...snapshot.layout,
             idleMonths: Number.isInteger(idle) && idle >= 0 && idle <= 120 ? idle : snapshot.layout.idleMonths,
@@ -72,6 +81,13 @@ export function openSettings(snapshot: Snapshot, save: (patch: ConfigPatch) => v
         field('on the board', 'A repository nobody placed is on the board if it moved within this many months; 0 for always.', el('span', { class: 'settings-unit' }, months, 'months')),
         field('hidden branches', 'Branches the history leaves out until shown, one pattern per line: * stands for anything. A click on a branch in Tree overrides it.', masked),
         el('label', { class: 'settings-check' }, bots, el('span', { text: 'and every branch whose newest commit a bot made' })),
+        field(
+          'working clones',
+          clones.able
+            ? 'Where the full-window Tree makes a working clone of a repository, as owner/name inside it: a full path, or one under ~. Empty for none.'
+            : (clones.absent ?? 'This page keeps no working clones.'),
+          el('span', { class: 'settings-unit settings-folder-row' }, folder, choose),
+        ),
         el('div', { class: 'settings-actions' }, cancel, saveButton),
       )
     },

@@ -30,7 +30,7 @@ const METHOD_WORDS: Record<MergeMethod, { label: string; hint: string }> = {
  * the action needs, its button does it; the dialog waits for the answer, and
  * keeps a refusal in sight so it can be read.
  */
-function ask(title: string, lead: Array<Node | string>, fields: HTMLElement[], go: string, run: () => Action | null, actor: Actor, danger = false): void {
+export function ask(title: string, lead: Array<Node | string>, fields: HTMLElement[], go: string, run: () => Action | null, actor: Actor, danger = false): void {
   void new Modal({
     title,
     variant: 'confirm',

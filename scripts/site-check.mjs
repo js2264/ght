@@ -23,6 +23,7 @@
  * `SITE_SHOTS=<dir>` also keeps a picture of each stage.
  */
 
+import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 
 const require = createRequire(import.meta.url)
@@ -52,6 +53,10 @@ const OWNER = 'octo'
 const repo = (name, minutes) => ({ name, full_name: `${OWNER}/${name}`, owner: { login: OWNER }, html_url: `https://github.com/${OWNER}/${name}`, description: `The ${name} repository`, default_branch: 'main', pushed_at: ago(minutes), fork: false, archived: false, private: false, permissions: { admin: true, push: true } })
 const person = { login: 'a-user', html_url: 'https://github.com/a-user', type: 'User' }
 
+/** src/plot.py as the fake's commits leave it, and the diff that made it. */
+const PLOT = ['"""Plots of a contact map."""', '', 'from __future__ import annotations', '', 'import matplotlib.pyplot as plt', '', '', 'def plot(matrix, legend="outside"):', '    """Draw the map, its legend kept on export."""', '    figure, axes = plt.subplots()', '    axes.imshow(matrix, cmap="afmhot_r")', '    if legend:', '        figure.colorbar(axes.images[0], location="right")', '    return figure', '', '', 'def export(figure, path):', '    """Write the figure, legend and all."""', '    figure.savefig(path, bbox_inches="tight")', '    return path', ''].join('\n')
+const PLOT_PATCH = ['@@ -5,16 +5,16 @@', ' import matplotlib.pyplot as plt', ' ', ' ', '-def plot(matrix, legend=True):', '-    """Draw the map and its legend."""', '+def plot(matrix, legend="outside"):', '+    """Draw the map, its legend kept on export."""', '     figure, axes = plt.subplots()', '     axes.imshow(matrix, cmap="afmhot_r")', '     if legend:', '-        figure.colorbar(axes.images[0])', '+        figure.colorbar(axes.images[0], location="right")', '     return figure', ' ', ' ', ' def export(figure, path):', '     """Write the figure, legend and all."""', '-    figure.savefig(path)', '+    figure.savefig(path, bbox_inches="tight")', '     return path'].join('\n')
+
 function rest(path) {
   const [, , owner, name] = path.split(/[/?]/)
   const alpha = owner === OWNER && name === 'alpha'
@@ -67,6 +72,19 @@ function rest(path) {
   if (path.includes('/releases?')) return alpha ? [{ tag_name: 'v1.2.0', name: 'v1.2.0', published_at: ago(3000), created_at: ago(3000), html_url: `https://github.com/${OWNER}/alpha/releases/tag/v1.2.0`, prerelease: false, draft: false }] : []
   if (path.includes('/actions/runs?')) return { total_count: 1, workflow_runs: [{ id: 11, workflow_id: 21, name: 'CI', run_number: 40, status: 'completed', conclusion: 'success', head_branch: 'main', head_sha: sha(3), event: 'push', html_url: `https://github.com/${OWNER}/${name}/actions/runs/11`, created_at: ago(20), updated_at: ago(15), run_started_at: ago(20) }] }
   if (path.includes('/jobs?')) return { total_count: 0, jobs: [] }
+  // A commit, in two pages as GitHub splits a large one (`Link`, rel="next"), each file with its diff.
+  const one = /^\/repos\/[^/]+\/[^/]+\/commits\/([0-9a-f]{40})(\?page=2)?$/.exec(path)
+  if (one !== null) {
+    const number = parseInt(one[1], 16)
+    const parents = number > 1 ? [{ sha: sha(number - 1), html_url: `https://github.com/${OWNER}/${name}/commit/${sha(number - 1)}` }] : []
+    const files = one[2] === undefined ? [{ filename: 'src/plot.py', status: 'modified', additions: 4, deletions: 4, patch: PLOT_PATCH }] : [{ filename: 'docs/plot.md', status: 'added', additions: 3, deletions: 0, patch: '@@ -0,0 +1,3 @@\n+# Plots\n+\n+The legend stays on the figure when it is exported.' }]
+    return { sha: one[1], html_url: `https://github.com/${OWNER}/${name}/commit/${one[1]}`, author: { login: OWNER, html_url: `https://github.com/${OWNER}`, type: 'User' }, commit: { message: 'A commit\n\nIts body.', author: { name: 'Octo', date: ago(25) }, committer: { name: 'Octo', date: ago(25) } }, parents, stats: { additions: 7, deletions: 4 }, files }
+  }
+  // A file as a commit left it: base64 in lines of sixty, as GitHub sends it.
+  if (/^\/repos\/[^/]+\/[^/]+\/contents\/src\/plot\.py\?ref=[0-9a-f]{40}$/.test(path)) {
+    const bytes = Buffer.from(PLOT)
+    return { type: 'file', name: 'plot.py', path: 'src/plot.py', size: bytes.length, encoding: 'base64', content: bytes.toString('base64').replace(/.{60}/g, '$&\n') }
+  }
   if (path.includes('/actions/workflows?')) return { total_count: 1, workflows: [{ id: 21, name: 'CI', path: '.github/workflows/ci.yml', state: 'active', html_url: `https://github.com/${OWNER}/${name}/actions/workflows/ci.yml` }] }
   return null
 }
@@ -125,9 +143,10 @@ async function answer(route) {
       unknown.add(`${url.pathname}${url.search}`)
       return route.fulfill({ status: 404, headers: { ...CORS, ...RATE, 'content-type': 'application/json' }, body: JSON.stringify({ message: 'Not Found' }) })
     }
-    const etag = `"${Buffer.from(url.pathname).toString('hex').slice(-16)}"`
+    const etag = `"${createHash('sha1').update(`${url.pathname}${url.search}`).digest('hex').slice(0, 16)}"`
     if (headers['if-none-match'] === etag) return route.fulfill({ status: 304, headers: { ...CORS, ...RATE, etag } })
-    return route.fulfill({ status: 200, headers: { ...CORS, ...RATE, etag, 'content-type': 'application/json' }, body: JSON.stringify(data) })
+    const link = /\/commits\/[0-9a-f]{40}$/.test(url.pathname) && url.search === '' ? { link: `<${url.origin}${url.pathname}?page=2>; rel="next", <${url.origin}${url.pathname}?page=2>; rel="last"` } : {}
+    return route.fulfill({ status: 200, headers: { ...CORS, ...RATE, etag, ...link, 'content-type': 'application/json' }, body: JSON.stringify(data) })
   }
   if (url.host === 'pypi.org' && url.pathname === '/pypi/alpha/json') {
     return route.fulfill({ status: 200, headers: { 'access-control-allow-origin': '*', 'content-type': 'application/json' }, body: JSON.stringify({ info: { name: 'alpha', version: '1.2.0', package_url: 'https://pypi.org/project/alpha/', requires_python: '>=3.10' }, urls: [{ upload_time_iso_8601: ago(3000) }] }) })
@@ -190,13 +209,37 @@ try {
   await page.waitForFunction(tree, null, { timeout: 20_000 }).catch(() => fail('Tree did not read the history'))
   await shot('4-selected')
 
+  // The full window: the history across it, and no working clone in a tab (SPECS §3.9).
+  await page.keyboard.press('g')
+  if (!(await page.waitForSelector('.tree-window:not([hidden]) .tree-row', { timeout: 10_000 }).then(() => true, () => false))) fail('the full-window Tree did not open')
+  const note = await page.locator('.tree-bar-note').innerText().catch(() => '')
+  if (!/No working clones here/.test(note)) fail(`the full-window Tree in a tab says: ${note || 'nothing about working clones'}`)
+  await shot('5-full-window')
+
+  // A commit inspected through GitHub's API (SPECS §3.10, §6.7): both pages of its files, a diff
+  // coloured by the chunk the build split off, and the lines before its hunk read from the file.
+  await page.locator('.tree-row', { hasText: 'Keep the legend when a plot is exported' }).first().locator('.tree-when').click()
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(() => document.querySelectorAll('.commit-file').length === 2, null, { timeout: 10_000 }).catch(() => fail('the commit inspected does not list the files of both pages'))
+  await page.locator('.commit-file[data-file="src/plot.py"]').click()
+  await page.waitForSelector('.diff-table .hljs-keyword', { timeout: 10_000 }).catch(() => fail('the diff is not drawn, or not coloured'))
+  const marked = await page.locator('.diff-line.is-add mark.diff-word').count()
+  if (marked === 0) fail('the diff marks no word that changed')
+  await page.locator('.diff-gap-button', { hasText: 'all' }).first().click()
+  await page.waitForFunction(() => document.querySelector('.diff-line .diff-num:nth-child(2)')?.textContent === '1', null, { timeout: 10_000 }).catch(() => fail('the lines before the hunk were not read from the file'))
+  const first = await page.locator('.diff-line .diff-text').first().innerText()
+  if (first !== '"""Plots of a contact map."""') fail(`the file's first line reads: ${first}`)
+  await shot('6-commit-inspected')
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+
   // The views on their keys, with the issue and the release.
   await page.keyboard.press('Escape')
   await page.keyboard.press('r')
   await page.getByText('Plots lose their legend on export').first().waitFor({ timeout: 15_000 }).catch(() => fail('the Issues view lacks the open issue'))
   await page.keyboard.press('t')
   await page.getByText('v1.2.0').first().waitFor({ timeout: 15_000 }).catch(() => fail('the Releases view lacks v1.2.0'))
-  await shot('5-releases')
+  await shot('7-releases')
 
   // Signing out: the sign-in again, nothing kept.
   await page.click('button[title="About ght"], button[aria-label="About ght"]')
@@ -225,4 +268,4 @@ if (problems.length > 0) {
   for (const line of problems) console.error(`site-check: ${line}`)
   process.exit(1)
 }
-console.log('site-check: signed in, drew the board, Tree, Issues and Releases, signed out')
+console.log('site-check: signed in, drew the board, Tree, a commit inspected, Issues and Releases, signed out')

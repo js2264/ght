@@ -287,6 +287,105 @@ export type Action =
   | { kind: 'mark-all-read' }
   | { kind: 'approve'; repo: string; pull: number; body: string }
   | { kind: 'merge'; repo: string; pull: number; method: MergeMethod }
+  | { kind: 'commit'; repo: string; sha: string }
+  | { kind: 'diff'; repo: string; sha: string; path: string }
+  | { kind: 'blob'; repo: string; ref: string; path: string }
+  | { kind: 'git'; repo: string; git: GitOp }
+
+/**
+ * What a working clone can be asked to do (SPECS §3.9): each one git command,
+ * or two, run by the engine's host in the clone. The page confirms the ones
+ * that reach GitHub or cannot be taken back; the engine checks every one
+ * again (src/engine/working.ts) and never pushes with force.
+ */
+export type GitOp =
+  | { op: 'clone' }
+  | { op: 'remove' }
+  | { op: 'fetch' }
+  | { op: 'pull' }
+  | { op: 'push'; branch: string }
+  | { op: 'switch'; branch: string }
+  | { op: 'checkout'; sha: string }
+  | { op: 'branch-create'; name: string; at: string; switch: boolean }
+  | { op: 'branch-rename'; from: string; to: string }
+  | { op: 'branch-delete'; name: string; force: boolean }
+  | { op: 'branch-delete-remote'; name: string }
+  | { op: 'merge'; ref: string }
+  | { op: 'cherry-pick'; sha: string }
+  | { op: 'revert'; sha: string }
+  | { op: 'abort' }
+  | { op: 'continue' }
+  | { op: 'resolve'; paths: string[]; side: 'ours' | 'theirs' }
+  | { op: 'tag-create'; name: string; at: string; message: string }
+  | { op: 'tag-delete'; name: string }
+  | { op: 'tag-push'; name: string }
+  | { op: 'reset'; to: string; mode: 'soft' | 'mixed' | 'hard' }
+  | { op: 'stash'; message: string }
+  | { op: 'stash-apply'; index: number; drop: boolean }
+  | { op: 'stash-drop'; index: number }
+  | { op: 'stage'; paths: string[] }
+  | { op: 'unstage'; paths: string[] }
+  | { op: 'discard'; paths: string[] }
+  | { op: 'commit'; message: string }
+
+/** One file of a commit, as GitHub lists it: what changed, and by how much. */
+export interface CommitFile {
+  path: string
+  /** Renamed from, for a rename. */
+  from: string | null
+  status: 'added' | 'modified' | 'removed' | 'renamed' | 'copied' | 'changed' | 'unchanged'
+  additions: number
+  deletions: number
+}
+
+/** Everything known of one commit, read when it is chosen in the full-window Tree (SPECS §6.6). */
+export interface CommitDetail {
+  sha: string
+  /** The whole message: the subject, then the body. */
+  message: string
+  author: Person
+  /** When it was written, and when committed, which differ after a rebase or a cherry-pick. */
+  authoredAt: string
+  committedAt: string
+  parents: string[]
+  files: CommitFile[]
+  /** More files than could be listed: past GitHub's three thousand. */
+  more: boolean
+  additions: number
+  deletions: number
+  url: string
+  /** Where it was read: the working clone, which has every commit made there, or GitHub. */
+  source: 'clone' | 'github'
+  /** What it is compared with: its first parent, or `null` for a first commit. */
+  base: string | null
+}
+
+/** One file's change in a commit, as the diff browser draws it (SPECS §6.7). */
+export interface FileDiff {
+  path: string
+  from: string | null
+  status: CommitFile['status']
+  /** The unified diff's hunks, from the first `@@`; `null` when there is none to show. */
+  patch: string | null
+  binary: boolean
+  /** The source would not give it whole: GitHub leaves a file's patch out past its limits. */
+  tooLarge: boolean
+  additions: number
+  deletions: number
+}
+
+/** A file as it is at a commit: the lines a diff leaves out, or an image shown before and after. */
+export interface FileBlob {
+  path: string
+  ref: string
+  /** Its text, or `null`: binary, or too large to read. */
+  text: string | null
+  binary: boolean
+  size: number
+  tooLarge: boolean
+  /** An image, as a data URL. */
+  image: string | null
+}
 
 export interface ActionResult {
   ok: boolean
@@ -296,6 +395,12 @@ export interface ActionResult {
   inputs?: WorkflowInput[]
   /** For `checks`: a commit's checks, one by one. */
   checks?: CheckItem[]
+  /** For `commit`: everything known of it. */
+  commit?: CommitDetail
+  /** For `diff`: one file's change. */
+  diff?: FileDiff
+  /** For `blob`: a file at a commit. */
+  blob?: FileBlob
 }
 
 /** Where a package is published: the three registries ght reads (SPECS §3.5). */
@@ -337,7 +442,8 @@ export interface PackageInfo extends PackageRef {
 
 /** A name that points at a commit of the history graph. */
 export interface GraphRef {
-  kind: 'branch' | 'tag' | 'pull'
+  /** `remote`: a working clone's copy of a branch on GitHub (`origin/<name>`), drawn where it differs from the branch here. */
+  kind: 'branch' | 'tag' | 'pull' | 'remote'
   /** The branch or tag name, or the pull request's number. */
   name: string
 }
@@ -410,6 +516,80 @@ export interface Graph {
   progress: number | null
   /** When the clone was last brought up to date. */
   fetchedAt: string | null
+}
+
+/** How a file of a working clone differs, on one side: in the index (staged) or in the working tree. */
+export type FileState = 'modified' | 'added' | 'deleted' | 'renamed' | 'copied' | 'typechange' | 'untracked'
+
+/** A file of a working clone that differs from its HEAD, from its index, or both (SPECS §3.9). */
+export interface WorkingFile {
+  path: string
+  /** Renamed or copied from. */
+  from: string | null
+  /** What is staged for the next commit, or `null`. */
+  staged: FileState | null
+  /** What is changed and not staged, or `null`; an untracked file is `untracked` here. */
+  unstaged: FileState | null
+  /** Changed on both sides of a merge, a cherry-pick or a revert: to resolve, then stage. */
+  conflicted: boolean
+}
+
+/** A local branch of a working clone. */
+export interface WorkingBranch {
+  name: string
+  sha: string
+  /** The branch it follows on GitHub (`origin/<name>`), or `null`. */
+  upstream: string | null
+  ahead: number
+  behind: number
+  /** It followed a branch GitHub no longer has. */
+  gone: boolean
+}
+
+export interface WorkingStash {
+  index: number
+  message: string
+  date: string
+}
+
+/**
+ * The selected repository's working clone (SPECS §3.9): a full clone in the
+ * folder the reader chose, where ght switches, makes and deletes branches,
+ * merges, cherry-picks, reverts, tags, resets, stashes, stages and commits,
+ * fetches, pulls and pushes.
+ */
+export interface Working {
+  key: string
+  /** Where it is, or would be, on this machine. */
+  path: string
+  /**
+   * `absent`: none made yet; `cloning`; `ready`; `busy` while an operation
+   * runs; `failed` when it could not be read; `unavailable` when this engine
+   * keeps none (no folder chosen, no git, a browser tab), `message` says why.
+   */
+  state: 'absent' | 'cloning' | 'ready' | 'busy' | 'failed' | 'unavailable'
+  message: string
+  /** The branch checked out, or `null` when HEAD is a commit of its own (detached). */
+  branch: string | null
+  head: string | null
+  /** What the branch checked out follows on GitHub, and how far apart they are. */
+  upstream: { name: string; ahead: number; behind: number; gone: boolean } | null
+  branches: WorkingBranch[]
+  /** The branches GitHub has, as the last fetch saw them, by name. */
+  remote: string[]
+  tags: string[]
+  files: WorkingFile[]
+  /** Files changed beyond the ones listed: a clone with thousands lists the first. */
+  moreFiles: number
+  stashes: WorkingStash[]
+  /** A merge, cherry-pick or revert stopped on conflicts — or a rebase begun outside ght — waiting to go on or be abandoned. */
+  operation: { kind: 'merge' | 'cherry-pick' | 'revert' | 'rebase'; what: string } | null
+  /** The clone's history: its branches, GitHub's as last fetched, and its tags, newest first. */
+  commits: GraphCommit[]
+  truncated: boolean
+  /** While cloning, how far: 0 to 1, or `null` when git does not say. */
+  progress: number | null
+  readAt: string | null
 }
 
 /** Everything ght holds about one repository. */
@@ -554,6 +734,12 @@ export interface EngineStatus {
   configPath: string
   /** Webhook forwarding: which repositories' events arrive as they happen (SPECS §3.7). */
   hooks: Hooks
+  /**
+   * Working clones (SPECS §3.9): whether this engine can keep any (a browser
+   * tab cannot run git), the folder they are made in, the repositories that
+   * have one there, and why none can be made now.
+   */
+  clones: { able: boolean; folder: string | null; repos: string[]; absent: string | null }
 }
 
 /**
@@ -630,6 +816,8 @@ export interface ConfigPatch {
   exclude?: string[]
   /** How many of the repositories you administer have their events forwarded; 0: none (SPECS §3.7). */
   webhooks?: number
+  /** The folder working clones are made in (SPECS §3.9): absolute, or under `~`; empty to have none. */
+  clones?: string
 }
 
 export interface Snapshot {
@@ -641,6 +829,8 @@ export interface Snapshot {
   graph: Graph | null
   /** Your unread notifications (SPECS §6.3). */
   inbox: Inbox
+  /** The selected repository's working clone, or why there is none (SPECS §3.9). */
+  working: Working | null
 }
 
 /** What changes, one message at a time, after the first snapshot. */
@@ -653,6 +843,7 @@ export type Change =
   | { type: 'layout'; layout: Layout }
   | { type: 'graph'; graph: Graph | null }
   | { type: 'inbox'; inbox: Inbox }
+  | { type: 'working'; working: Working | null }
 
 export const DEFAULT_LAYOUT: Layout = { order: [], hidden: [], metarepos: [], idleMonths: 6, maskedBranches: DEFAULT_MASKED_BRANCHES, maskBotBranches: true, branches: {} }
 

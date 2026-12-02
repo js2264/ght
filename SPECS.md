@@ -25,7 +25,8 @@ and CHANGELOG.md's Unreleased list, in the same commit (CLAUDE.md).
 5. **Links out, not a client.** ght shows where things are and sends the reader to GitHub to act.
    The few actions step 5 adds (§11) are confirmed and done through the same engine. Forwarding
    webhooks (§3.7), once the configuration asks for it, puts a webhook on each repository forwarded,
-   through gh, for as long as ght runs.
+   through gh, for as long as ght runs. Working clones (§3.9) are git in a folder the reader chose:
+   what reaches GitHub from them is confirmed first, and a push is never forced.
 6. **Nothing names its owner in code.** Which owners are tracked is configuration (§3.4); the code
    would track anybody's.
 
@@ -33,15 +34,17 @@ and CHANGELOG.md's Unreleased list, in the same commit (CLAUDE.md).
 
 What the views draw is a `Snapshot` (`src/model.ts`): the engine's status, a `RepoState` per
 repository, the two queues, the board as the reader arranged it (§5.5), the selected
-repository's history (§3.6), and your inbox (§6.3). After the first snapshot, changes arrive one at
-a time — a repository's state replaced whole, a repository dropped, the queues, the status, the
-arrangement, the history, the inbox — and the page applies them to its copy
+repository's history (§3.6) and working clone (§3.9), and your inbox (§6.3). After the first
+snapshot, changes arrive one at a time — a repository's state replaced whole, a repository
+dropped, the queues, the status, the arrangement, the history, the working clone, the inbox — and
+the page applies them to its copy
 (`src/engine/client.ts`). The views cannot tell where the data came from.
 
 The page sends back four things: a refresh, the selection (§3.3), a change to the configuration
 (§3.4) — the arrangement, the owners, the repositories included and left out, how many have their
-webhooks forwarded — which the engine checks as it checks the file, keeps, and sends to every page
-as a change; and an action (§3.8), which the engine checks, does, and answers with what happened.
+webhooks forwarded, the folder for working clones — which the engine checks as it checks the file,
+keeps, and sends to every page as a change; and an action (§3.8, §3.9), which the engine checks,
+does, and answers with what happened.
 The page draws its own arrangement at once, without waiting for the answer.
 
 ### 2.1 GitHub, through gh
@@ -197,6 +200,7 @@ include:       # more repositories, from owners not tracked whole
 exclude:       # repositories left out
   - js2264/old-thing
 webhooks: 6    # how many of the repositories you administer have their events forwarded (§3.7); 0: none
+clones: ~/Code/ght   # the folder working clones are made in (§3.9): absolute, or under ~; none until chosen
 ```
 
 Below them, the board as arranged in the app (§5.5), which ght writes and a person may edit:
@@ -219,8 +223,9 @@ board:
 Written the first time ght runs, with the signed-in login alone, and again whenever the app changes
 it — a drag, a metarepo, a repository put on or off the board, a branch of a history shown or
 hidden, **Settings** (`,`): the owners, the repositories included and left out, the webhooks, the
-months, the branches hidden by default. `webhooks` is written once it is asked for, so a file
-that never named it stays without it. The app changes its own keys **in place**: a
+months, the branches hidden by default, the folder for working clones (the desktop app offers the
+system's folder dialog). `webhooks` and `clones` are written once they are asked for, so a file
+that never named them stays without them. The app changes its own keys **in place**: a
 comment written in the file and a key ght does not know stay where they were. A burst of changes —
 a drag of five cards — is one write, through a temporary file, so a crash never leaves half a file.
 Whatever comes from a page is checked as the file is: an owner is a GitHub login, a repository is
@@ -346,6 +351,89 @@ request, and the parts it moved are polled at once — what the cards say still 
 never from the action. The answer is said in a notice for a few seconds; a refusal stays in its
 dialog, in GitHub's words, until it is read. The demo does what GitHub would have done to its
 board, and says it is a sample.
+
+### 3.9 Working clones
+
+A **working clone** is an ordinary clone of a repository — every file there, `origin` GitHub, the
+default branch checked out — in the folder the reader chose (§3.4), at `<folder>/<owner>/<name>`,
+where an editor and a terminal can use it too. The full-window Tree (§6.6) makes one when asked
+(*make a working clone*), shows the selected repository's, and does git's work in it. git runs where
+the engine does — the desktop app's main process and `ght serve` (`node/working.ts`); a browser tab
+has none, and says so; the demo makes one up (`src/demo/working.ts`).
+
+**How git runs** (`node/git.ts`), as for the history (§3.6): none of the reader's configuration,
+no prompt, no editor, no credential helper; the token sent to github.com only, as a header in
+git's environment, never on a command line and never written into the clone. Arguments are a list
+git reads, never a shell's line: a name after `--end-of-options` or as an option's value, a path
+after `--`, a message on standard input. A commit is the reader's: the name and email their own git
+configuration gives, else their GitHub login's (`<login>@users.noreply.github.com`). Commits are
+not signed, since the configuration that would sign them is not read. One operation runs in a
+clone at a time.
+
+**What is read** — when the repository is selected, every ten seconds while it stays selected (its
+files change outside ght), after every operation, and on a refresh: the branch checked out and how
+far it is from what it follows on GitHub; the files staged, changed and in conflict (four hundred
+listed, the rest counted); the branches here, GitHub's as the last fetch saw them, the tags and
+the stashes; a merge, cherry-pick or revert stopped on its conflicts, or a rebase begun outside
+ght; and the history — every branch here, GitHub's that the board's rule draws (§3.6), the commit
+checked out — which the full-window Tree draws instead of the history-only clone's.
+
+**What it does**, each operation one or two git commands, confirmed first where marked:
+
+| operation | git | confirmed |
+| --- | --- | --- |
+| make the clone | `clone`, beside its place, moved in whole; marked as ght's (`.git/ght`) | |
+| fetch | `fetch --prune --tags origin` | |
+| pull | `pull --ff-only`: when both sides moved, it says so — merge, or rebase in a terminal | |
+| push | `push origin refs/heads/<b>:refs/heads/<b>` (`--set-upstream` the first time): **never forced** | yes |
+| switch | `switch <b>`; a branch only GitHub has, `switch --track origin/<b>` | |
+| check out a commit | `switch --detach <sha>` | yes |
+| make a branch, rename one | `switch --create` or `branch`; `branch --move` | the name |
+| delete a branch here | `branch --delete`; `--force` only when asked, its commits then left to the reflog | yes |
+| delete a branch on GitHub | `push origin --delete refs/heads/<b>`: never the default branch | yes |
+| merge | `merge --no-edit <branch or tag>` into the branch checked out | yes |
+| cherry-pick, revert | `cherry-pick <sha>`, `revert --no-edit <sha>`: a single commit, never a merge | yes |
+| abort, continue | `<operation> --abort`; `<operation> --continue` (a merge: `commit --no-edit`) | abort |
+| take a side of a conflict | `checkout --ours` or `--theirs`, then `add` | |
+| tag, delete a tag, push a tag | `tag` (annotated with a message), `tag --delete`, `push origin refs/tags/<t>:refs/tags/<t>` | the push |
+| reset | `reset --soft`, `--mixed` or `--hard` to a commit | yes |
+| stash, apply, pop, drop | `stash push --include-untracked`, `stash apply`, `stash pop`, `stash drop` | the drop |
+| stage, unstage, discard | `add`, `restore --staged`, `restore --source=HEAD --staged --worktree` (a new file: `clean`, `rm`) | the discard |
+| commit | `commit --file=-` | |
+| delete the clone | the folder, whole: only a clone ght made, only inside the folder | yes |
+
+**Checked again by the engine** (`src/engine/working.ts`), whatever the page checked: a branch or a
+tag is a name git takes and never an option, a commit is hexadecimal, a path is relative and
+inside the clone — and one the clone lists as changed, for what stages or discards it — a message
+is text. Nothing can ask for force: there is no field for it, and a refspec is built whole by the
+host, never from what the page sent; GitHub refuses a push that does not fast-forward, and ght
+says so in a sentence. A stopped operation is not a failure: the answer says how many files are in
+conflict, and the window shows them. What reaches GitHub — a push, a branch or tag deleted or
+pushed there — has the repository's branches, pull requests and releases asked about again, and its
+history fetched.
+
+### 3.10 A commit, read whole
+
+For the full-window Tree's side and the commit inspected (§6.6, §6.7) — asked for when a commit is
+chosen or inspected, never polled. Three questions the page sends the engine (`src/engine/sync.ts`
+`act`): a commit (`commit`), one file's change in it (`diff`), a file as a commit left it (`blob`),
+each **checked again** by the engine (`src/engine/actions.ts`): a repository ght tracks, a SHA of
+40 to 64 hexadecimal digits, a path relative and inside the repository.
+
+- **From the working clone**, when it has the commit — every commit made there, pushed or not, and
+  every one fetched (`node/working.ts`): its message, author and committer (`git log -1`); every
+  file it changed against its first parent, a root commit against the empty tree, renames found,
+  with the lines each gained and lost (`git diff-tree -r -M`, `--numstat` and `--name-status`); a
+  file's diff (`git diff --no-ext-diff -M -U3 <parent> <sha> -- <path>`, its old path too for a
+  rename; over 4 MB, too large); a file's content (`git cat-file`; 2 MB at most).
+- **From GitHub** otherwise: `GET /repos/{o}/{r}/commits/{sha}`, which lists 300 files a page,
+  each with its diff, followed to the tenth page — 3,000 files, the inspector saying when there
+  are more — and kept for the visit, the last twenty-four commits; a file with no diff there is
+  binary, or a rename with nothing changed, or, when it gained or lost lines, too large for GitHub's
+  API. A file's content is `GET /repos/{o}/{r}/contents/{path}?ref={sha}` (GitHub sends a megabyte
+  at most this way).
+- A file with a NUL in its first 8,000 bytes is **binary**, as git decides; a PNG, JPEG, GIF, WebP,
+  SVG or icon is read as a picture, to be shown before and after.
 
 ## 4. Repositories
 
@@ -520,7 +608,8 @@ preferences.
   them, its subject, who and when — and the lanes beside them, a lane's colour one of the plot
   series. Every chip and subject links to GitHub. While a first clone runs, its progress over the
   branches as the cards read them; where there is no git, or a clone failed, why. For a metarepo,
-  its members' default branches as one timeline.
+  its members' default branches as one timeline. The button beside its heading, or `g`, opens it
+  across the window (§6.6).
 - **4 — Repository**: everything ght knows of the selected repository — its description, homepage
   and topics; its default branch, health, visibility, licence, age and size; its stars, watchers,
   forks, open issues and pull requests, commits, releases and tags, each a link; its languages as a
@@ -566,6 +655,10 @@ A key is printed on the control it presses — in its tooltip, beside a column's
 tab. Button labels are lowercase. A hint is one sentence. One word per thing: a **repository**, its
 **card**, a **run** of a **workflow**, a **pull request**, a **metarepo**.
 
+A narrow window folds the header before it runs past the edge: the tabs' keys go below 1,280 px,
+the search below 1,100 (`⌘K` or `Ctrl+K` still opens it), the tabs' words below 960 — each tab
+keeps its icon, and its name and key in its tooltip.
+
 ### 6.5 Live, in place
 
 The engine sends a repository's state whole whenever anything in it moves — a running workflow's
@@ -577,6 +670,91 @@ stays open through any number of syncs; a card whose dropdown has the keyboard i
 all until it lets go — except to draw what was just picked in it, at once. What the reader did is never undone by a sync: a fold opened, a field's
 text, an animation running. The toolbar is built once; only what changed in it is patched.
 
+### 6.6 The full-window Tree (`g`)
+
+The selected repository's history across the window, over the four columns and the board, under
+the header and over the status bar (`src/ui/tree/`). Opened by the button beside the Tree column's
+heading, by `g`, or from the palette; closed by its ✕ or Escape — a menu or a dialog open closes
+first. The selection stays as it was.
+
+- **The bar**: *Tree*, the repository (a list of the board's, those with a working clone marked,
+  choosing one selects it), a link to it on GitHub, how many commits, branches and tags are drawn;
+  the filter, by subject, author, SHA or branch — what does not match fades, and the bar says how
+  many do; then the working clone's branch (choosing another switches to it; a branch GitHub alone
+  has is listed apart, and choosing it makes one here that follows it), how far it is ahead and
+  behind, *fetch*, *pull* and *push* — or *make a working clone*, or why there can be none (a
+  browser tab; no folder chosen, with a way to Settings).
+- **One row per commit**, newest first, under heads that name the columns: its lanes, the commit
+  checked out ringed; what points at it — the branch checked out filled in, the default branch in
+  the accent, the other branches here, GitHub's copy of a branch dashed with a cloud where it
+  differs from the one here, a branch not on GitHub dotted, tags, pull requests; its subject; its
+  checks and how many are fine, where the engine read them, the list of them under the pointer
+  (§5.1); who wrote it; when, exactly under the pointer; and its short SHA, which **a click copies
+  whole**. Every name is a link to GitHub, but a branch only this clone has. `j` and `k`, or the
+  arrows, move along the rows; `/` is the filter; Enter, or a double click on a row, inspects the
+  commit (§6.7).
+- **The side**: the commit chosen, whole — its subject and message, what points at it, its SHA
+  (copied by a click), who wrote it (a link) and when, when it was committed where that differs,
+  its parents (a click goes to one), and every file it changed with what each gained and lost
+  (§3.10) — a click on one inspects the commit on that file — *browse the changes*, and links to
+  it, its files and its comparison with the default branch on GitHub. Under it, the working clone
+  (§3.9): its path (copied by a click); a merge, cherry-pick or revert stopped on conflicts, with
+  *abort* and *continue*; the files in conflict, each with *this branch's side*, *the other side*,
+  or *stage* once resolved by hand; the files staged (*unstage*) and changed (*stage*, *discard*,
+  *stage all*, *stash*); the commit's message and its button (`⌘↩`); the stashes (*apply*, *pop*,
+  *drop*); the branches, each with how far it is from GitHub's, a click on its name switching to it
+  and a menu of the rest; the tags; and *delete this clone*.
+- **The right-click menu** (`src/ui/ContextMenu.ts`), where the pointer is, also on Shift+F10 or the
+  menu key for the commit chosen: on a commit, *inspect its changes* (§6.7), *copy its SHA*, *its
+  short SHA*, *its subject*, *open it on GitHub*, *browse its files*, *compare it with the default branch*, and, with a working clone,
+  *make a branch here*, *tag it*, *check it out*, *cherry-pick it onto* the branch checked out,
+  *revert it*, *reset to it*; on a branch, *switch to it*, *merge it into* the branch checked out,
+  *make a branch here*, *push it*, *rename it*, *delete it here*, *delete it on GitHub*, *open it on
+  GitHub*, *compare it*, *copy its name*; on a tag, *push it*, *delete it here*, *open its release*;
+  on a pull request, *open it*. The arrows walk it, Enter does the item, Escape closes it; what
+  cannot be done is greyed, its tooltip saying why. Each git operation is confirmed as §3.9 says.
+
+### 6.7 A commit inspected
+
+Every file a commit changed, and each one's diff, in the full window in place of the history
+(`src/ui/tree/CommitView.ts`), read as §3.10 says. Opened from the history (Enter, a double click,
+the menu's *inspect its changes*) or from the side (*browse the changes*, or a file's name, which
+opens on that file); Escape, or *history*, goes back to the history on the same commit.
+
+- **The head**: the commit's subject (its message whole under the pointer), its short SHA (a click
+  copies it whole), who wrote it and when, how many files and lines it changed; *newer* and *older*,
+  the commits above and under it in the history; the layout, **unified** or **side by side**;
+  *ignore whitespace*, which reads a line changed only in its spaces as unchanged; *wrap lines*; and
+  where it was read — the working clone, or GitHub — against which parent, a merge's first, and a
+  link to it on GitHub. The layout, whitespace and wrapping are kept as preferences.
+- **The files**: a tree of every file the commit changed, a folder that holds one folder alone
+  folded into it (`src/ui`), folders opened and closed by a click; each file with its status — a
+  letter in a box, *A* added, *M* modified, *D* deleted, *R* renamed, its word in the tooltip —
+  and the lines it gained and lost. A filter by path (`/`) lists the files that match, whole; Enter
+  or ↓ goes back to the list, Escape empties the filter first. The first file is shown when a
+  commit opens.
+- **The diff** of the file chosen, under a head with its status, its path (the old one before a
+  rename), its counts, and *path* (copied), *the file* and *before* (the file at the commit and at
+  its parent on GitHub) and *its history* on GitHub. Each hunk is headed by its place and the
+  function git names; each line has its numbers before and after, its sign and its code. In a
+  line changed in a few words, **the words that changed** are marked on both sides; a line
+  rewritten through is not, its colour says it. The code is **coloured as its language** is —
+  highlight.js, with chromokit's code tokens, a chunk loaded the first time a diff is drawn — and
+  plain until then, or for a language it does not know. **The lines a diff leaves out** between
+  hunks, and before the first and after the last, are a row that says how many, and shows twenty
+  more from either side, or all, read from the file as the commit left it. Side by side, a line
+  taken out faces the line put in its place, and a side with no line is hatched. A diff is drawn
+  3,000 lines at most until asked for all.
+- **What is not lines** is said in words: an image is shown before and after, each with its size;
+  a binary file, a rename with nothing changed, a diff too large for GitHub's API (with the way to
+  it on GitHub, or a working clone, which reads it whole).
+- **Colour is never the only cue**: a line put in and a line taken out are tinted with two of
+  chromokit's plot series — the series are the colours for telling lines apart — and always carry
+  their sign, `+` or `−`, and their numbers on one side only.
+- **Keys**: `j` and `k`, or the arrows in the list, the next and previous file; `]` and `[` the
+  next and previous hunk; `u` and `s` unified or side by side; `w` whitespace; `/` the filter;
+  Escape back to the history.
+
 ## 7. Keys
 
 | key | does |
@@ -585,10 +763,13 @@ text, an animation running. The toolbar is built once; only what changed in it i
 | `\` | the repository drawer |
 | `n` | the inbox (§6.3) |
 | `f` | the activity feed |
+| `g` | the full-window Tree (§6.6); in it, `j` `k` move along the commits, `/` filters them, and Enter inspects the one chosen (§6.7) |
+| `j` `k`, `]` `[` | inspecting a commit: the next or previous file, the next or previous hunk |
+| `u` `s`, `w` | inspecting a commit: the diff unified or side by side; whitespace set aside or not |
 | `1` `2` `3` `4` | fold or open a column |
 | `j` `k` | the next or previous card (a metarepo, then its cards) |
 | `Shift+J` `Shift+K` | move the selected card or metarepo one place later or earlier (§5.5) |
-| `Esc` | close the status bar's panel; then the drawer; with both closed, let go of the selection |
+| `Esc` | close a menu or a dialog; then the commit inspected; then the full-window Tree; then the status bar's panel; then the drawer; with all closed, let go of the selection |
 | `o` | the selected repository on GitHub |
 | `/` | the filter box |
 | `r` `t` | issues, releases — the same row, by place |
@@ -629,8 +810,9 @@ renderer, the server's page.
 
 Electron, pinned exactly (the same version as chromosomix's). The engine runs in the main process;
 the window is sandboxed and isolated, served from its own `app://ght/` scheme with a
-Content-Security-Policy, and given six calls over IPC: the snapshot, the changes, a refresh, the
-selection, a change to the configuration, an action (answered with what happened). A link opens in the system browser. Built for macOS as a `.dmg` and a `.zip`, Apple silicon
+Content-Security-Policy, and given seven calls over IPC: the snapshot, the changes, a refresh, the
+selection, a change to the configuration, an action (answered with what happened), and the
+system's folder dialog, for the working clones' folder (answered with a path, or nothing). A link opens in the system browser. Built for macOS as a `.dmg` and a `.zip`, Apple silicon
 and Intel, signed ad hoc: the first launch is a right-click and Open.
 
 ### 9.2 `ght serve`
@@ -678,8 +860,9 @@ One pull request per step, in this order:
    failed jobs, cancel a run, start a manual workflow, mark notifications read, approve and merge —
    each confirmed (§3.8); the site signed in with a token (§2.3), which it asks for before anything
    else.
-6. The full-window Tree: the history across the whole window, a row per commit with everything
-   known of it, a bar of controls and a right-click menu, short SHAs copied on a click; and working
-   clones in a folder you choose, where it switches, makes and deletes branches, cherry-picks,
-   reverts and merges (a conflict shown, aborted or continued), tags, resets and stashes, stages and
-   commits, fetches and pulls, and pushes once confirmed — never forced; each clone deletable whole.
+6. **This one**: the full-window Tree (§6.6) — the history across the window, a row per commit
+   with everything known of it, a bar of controls and a right-click menu, short SHAs copied on a
+   click — and working clones (§3.9) in a folder you choose, where it switches, makes and deletes
+   branches, cherry-picks, reverts and merges (a conflict shown, aborted or continued), tags, resets
+   and stashes, stages and commits, fetches and pulls, and pushes once confirmed — never forced;
+   each clone deletable whole.
