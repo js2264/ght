@@ -18,7 +18,7 @@
  * refs/heads/<name>`, never from what the page sent.
  */
 
-import type { FileState, GitOp, GraphCommit, RefHead, WorkingBranch, WorkingFile, WorkingStash } from '../model'
+import type { CommitDetail, FileBlob, FileDiff, FileState, GitOp, GraphCommit, RefHead, WorkingBranch, WorkingFile, WorkingStash } from '../model'
 
 /** What a read of a working clone brings: its state, without what the engine adds (its place, its state's word). */
 export interface WorkingRead {
@@ -78,7 +78,28 @@ export interface WorkingStore {
   run(folder: string, key: string, op: GitOp, context: OperationContext): Promise<string>
   /** Delete the clone, whole: only one ght made, only inside the folder. */
   remove(folder: string, key: string): Promise<void>
+  /** Whether the clone has a commit: its changes are then read there, unpushed ones too (SPECS §3.10). */
+  hasCommit(folder: string, key: string, sha: string): Promise<boolean>
+  /** A commit, whole: its message, and every file it changed against its first parent. */
+  show(folder: string, key: string, sha: string, repoUrl: string): Promise<CommitDetail>
+  /** One file's change in a commit, against its first parent. */
+  diff(folder: string, key: string, sha: string, path: string): Promise<FileDiff>
+  /** A file as it is at a commit. */
+  blob(folder: string, key: string, ref: string, path: string): Promise<FileBlob>
 }
+
+/** A file's contents read, bytes as base64: whether it is text, and its text or its image. */
+export function readBlob(path: string, ref: string, base64: string, size: number, imageType: string | null): FileBlob {
+  const binaryText = typeof atob === 'function' ? atob(base64) : ''
+  const bytes = Uint8Array.from(binaryText, (char) => char.charCodeAt(0))
+  // A NUL in the first eight thousand bytes, as git judges a file binary.
+  const binary = bytes.subarray(0, 8000).includes(0)
+  const text = binary ? null : new TextDecoder('utf-8').decode(bytes)
+  return { path, ref, text: imageType === 'image/svg+xml' ? text : imageType === null ? text : null, binary: binary || (imageType !== null && imageType !== 'image/svg+xml'), size, tooLarge: false, image: imageType === null ? null : `data:${imageType};base64,${base64}` }
+}
+
+/** Files larger than this are not read for a diff's context or an image: said too large. */
+export const MOST_BLOB = 2 * 1024 * 1024
 
 // ---- checking what the page asks ------------------------------------------------
 

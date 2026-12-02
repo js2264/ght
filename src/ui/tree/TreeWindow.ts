@@ -33,6 +33,7 @@ import { closeMenu, menuOpen, openMenu, type MenuEntry } from '../ContextMenu'
 import { setChildren } from '../morph'
 import type { Actor } from '../confirm'
 import * as dialogs from './dialogs'
+import { CommitView } from './CommitView'
 
 export interface TreeHost {
   act(action: Action): Promise<ActionResult>
@@ -208,6 +209,9 @@ export class TreeWindow {
   /** What GitHub said of each commit chosen, by `repo@sha`: the detail, a refusal, or a read under way. */
   private readonly details = new Map<string, CommitDetail | string | 'loading'>()
   private drawn: unknown[] = []
+  /** The history, or a commit of it inspected: its files and their diffs (SPECS §6.7). */
+  private mode: 'history' | 'commit' = 'history'
+  private readonly commitView: CommitView
   private readonly head: HTMLElement
   private readonly controls: HTMLElement
   private readonly filterInput: HTMLInputElement
@@ -249,9 +253,22 @@ export class TreeWindow {
     })
     this.commitBox = el('div', { class: 'clone-commit-box' }, this.message, el('div', { class: 'clone-commit-row' }, el('span', { class: 'hint clone-commit-hint' }), this.commitButton))
     const side = el('aside', { class: 'tree-side' }, this.detail, el('section', { class: 'tree-clone', attrs: { 'aria-label': 'The working clone' } }, this.cloneTop, this.commitBox, this.cloneBottom))
-    this.el = el('section', { class: 'tree-window', attrs: { role: 'dialog', 'aria-label': 'Tree, in the full window', hidden: '' } }, bar, el('div', { class: 'tree-main' }, this.history, side))
+    this.commitView = new CommitView({
+      act: (action) => host.act(action),
+      copy: (text, what) => void this.copy(text, what),
+      back: () => this.back(),
+      step: (delta) => {
+        this.move(delta)
+        this.draw(true)
+      },
+    })
+    this.el = el('section', { class: 'tree-window', attrs: { role: 'dialog', 'aria-label': 'Tree, in the full window', hidden: '' } }, bar, el('div', { class: 'tree-main' }, this.history, side, this.commitView.el))
     this.el.addEventListener('click', (event) => this.onClick(event))
     this.el.addEventListener('contextmenu', (event) => this.onMenu(event))
+    this.history.addEventListener('dblclick', (event) => {
+      const row = (event.target as HTMLElement).closest<HTMLElement>('.tree-row')
+      if (row !== null && (event.target as HTMLElement).closest('a, button') === null) this.inspect(row.dataset['sha'] ?? null)
+    })
     this.el.addEventListener('change', (event) => this.onChange(event))
     this.history.addEventListener('keydown', (event) => this.onHistoryKey(event))
   }
@@ -269,7 +286,50 @@ export class TreeWindow {
 
   close(): void {
     closeMenu()
+    if (this.mode === 'commit') this.back()
     this.el.setAttribute('hidden', '')
+  }
+
+  /** Inspect a commit: every file it changed, and the diff of one (SPECS §6.7), in place of the history. */
+  inspect(sha: string | null = this.selected, path: string | null = null): void {
+    if (sha === null) return
+    this.choose(sha, true)
+    this.mode = 'commit'
+    this.el.classList.add('is-inspecting')
+    this.commitView.open(path)
+    this.draw(true)
+  }
+
+  /** Back from a commit to the history, on the same commit. */
+  back(): void {
+    this.mode = 'history'
+    this.el.classList.remove('is-inspecting')
+    this.draw(true)
+    const node = this.selected === null ? null : this.history.querySelector<HTMLElement>(`.tree-row[data-sha="${this.selected}"]`)
+    node?.scrollIntoView?.({ block: 'nearest' })
+    this.history.focus({ preventScroll: true })
+  }
+
+  /** A key for the window: true when it took it, so the board behind does not. */
+  takeKey(event: KeyboardEvent): boolean {
+    if (!this.isOpen || menuOpen()) return false
+    const key = event.key
+    if (this.mode === 'commit') {
+      if (key === 'Escape') this.back()
+      else if (key === 'j' || key === 'k') this.commitView.moveFile(key === 'j' ? 1 : -1)
+      else if (key === ']' || key === '[') this.commitView.moveHunk(key === ']' ? 1 : -1)
+      else if (key === 'u' || key === 's') this.commitView.setLayout(key === 's' ? 'split' : 'unified')
+      else if (key === 'w') this.commitView.toggle('whitespace')
+      else if (key === '/') this.commitView.focusFilter()
+      else return false
+      return true
+    }
+    if (key === 'j' || key === 'k') this.move(key === 'j' ? 1 : -1)
+    else if (key === '/') this.focusFilter()
+    // Enter on the history, not on a button of it, which Enter presses.
+    else if (key === 'Enter' && (document.activeElement === this.history || document.activeElement === document.body)) this.inspect()
+    else return false
+    return true
   }
 
   /** The window as the snapshot has it now; drawn only when what it shows moved. */
@@ -325,7 +385,7 @@ export class TreeWindow {
     const state = this.state()
     const working = this.working()
     const graph = this.graph()
-    const inputs = [state, working, graph, snapshot.layout, snapshot.status.clones, this.selected, this.filter, this.details.size, snapshot.repos.length]
+    const inputs = [state, working, graph, snapshot.layout, snapshot.status.clones, this.selected, this.filter, this.details.size, snapshot.repos.length, this.mode]
     if (!force && inputs.every((input, index) => input === this.drawn[index])) return
     this.drawn = inputs
     this.drawHead(snapshot, state, working, graph)
@@ -333,6 +393,11 @@ export class TreeWindow {
     this.drawHistory(state, working, graph)
     this.drawDetail(state, working)
     this.drawClone(snapshot, state, working)
+    if (this.mode === 'commit') {
+      const commit = this.commits().find((each) => each.sha === this.selected)
+      if (state === undefined || commit === undefined) this.back()
+      else this.commitView.show(state, commit, this.details.get(`${state.repo.key}@${commit.sha}`))
+    }
   }
 
   private drawHead(snapshot: Snapshot, state: RepoState | undefined, working: Working | null, graph: Graph | null): void {
@@ -489,7 +554,7 @@ export class TreeWindow {
                 el(
                   'li',
                   { class: 'tree-file' },
-                  link(`${state.repo.url}/blob/${commit.sha}/${file.path.split('/').map(encodeURIComponent).join('/')}`, { class: 'tree-file-path', text: file.path, title: file.from === null ? `${file.path} at this commit` : `${file.from} → ${file.path}` }),
+                  el('button', { class: 'tree-file-path', type: 'button', text: file.path, title: `${file.from === null ? file.path : `${file.from} → ${file.path}`}: its diff`, attrs: { 'data-inspect-path': file.path } }),
                   el('span', { class: 'tree-file-bar', title: `+${file.additions} −${file.deletions}` }, el('span', { class: 'is-add', attrs: { style: `width: ${Math.round((file.additions / total) * 100)}%` } }), el('span', { class: 'is-del', attrs: { style: `width: ${Math.round((file.deletions / total) * 100)}%` } })),
                   el('span', { class: 'tree-file-count', text: file.status === 'renamed' ? 'renamed' : file.status === 'added' ? 'new' : file.status === 'removed' ? 'deleted' : `+${file.additions} −${file.deletions}` }),
                 ),
@@ -499,6 +564,7 @@ export class TreeWindow {
       el(
         'p',
         { class: 'tree-detail-links' },
+        el('button', { class: 'btn btn-small btn-primary', type: 'button', title: 'Every file it changed, and each one’s diff (Enter)', attrs: { 'data-inspect': '' } }, icon('file-diff', { size: 12 }), 'browse the changes'),
         link(`${state.repo.url}/commit/${commit.sha}`, { class: 'btn btn-small' }, icon('external-link', { size: 12 }), 'on GitHub'),
         link(`${state.repo.url}/tree/${commit.sha}`, { class: 'btn btn-small' }, icon('folder', { size: 12 }), 'its files'),
         link(`${state.repo.url}/compare/${pathOf(state.repo.defaultBranch)}...${commit.sha}`, { class: 'btn btn-small' }, icon('git-compare', { size: 12 }), `against ${state.repo.defaultBranch}`),
@@ -664,6 +730,8 @@ export class TreeWindow {
 
   private onClick(event: MouseEvent): void {
     const target = event.target as HTMLElement
+    // The commit inspected reads its own clicks (CommitView.onClick).
+    if (this.commitView.el.contains(target)) return
     const copy = target.closest<HTMLElement>('[data-copy]')
     if (copy !== null) {
       event.preventDefault()
@@ -673,6 +741,11 @@ export class TreeWindow {
     const parent = target.closest<HTMLElement>('[data-select-sha]')
     if (parent !== null) {
       this.choose(parent.dataset['selectSha'] ?? null, true)
+      return
+    }
+    const inspect = target.closest<HTMLElement>('[data-inspect], [data-inspect-path]')
+    if (inspect !== null) {
+      this.inspect(this.selected, inspect.dataset['inspectPath'] ?? null)
       return
     }
     if (target.closest('[data-open-settings]') !== null) {
@@ -830,6 +903,8 @@ export class TreeWindow {
     const busy = working?.operation !== null && working?.operation !== undefined ? 'Finish or abort the operation under way first' : undefined
     const entries: MenuEntry[] = [
       { heading: `${short(sha)} · ${commit.subject}` },
+      { label: 'Inspect its changes', icon: 'file-diff', hint: 'Enter', run: () => this.inspect(sha) },
+      'separator',
       { label: 'Copy the SHA', icon: 'copy', run: () => void this.copy(sha, 'the full SHA') },
       { label: 'Copy the short SHA', icon: 'copy', hint: short(sha), run: () => void this.copy(short(sha), 'the short SHA') },
       { label: 'Copy the subject', icon: 'copy', run: () => void this.copy(commit.subject, 'the subject') },
@@ -893,9 +968,4 @@ export class TreeWindow {
     openMenu(x, y, entries, `What to do with ${ref.name}`)
   }
 
-  /** Whether a key should go to the window rather than the board behind it. */
-  handles(event: KeyboardEvent): boolean {
-    if (!this.isOpen || menuOpen()) return false
-    return ['Escape', 'j', 'k', '/'].includes(event.key)
-  }
 }

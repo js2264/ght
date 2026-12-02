@@ -50,6 +50,8 @@ export interface RunOptions {
   stderr?(chunk: string): void
   /** More of the environment: an author, an editor. */
   env?: Record<string, string>
+  /** What git writes, as text (the default) or as base64, for the bytes of an image. */
+  encoding?: 'utf8' | 'base64'
 }
 
 /** git, found once, and the environment every one of its runs gets. */
@@ -128,12 +130,14 @@ export class Git {
     return new Promise((resolve, reject) => {
       const child = spawn(git, args, { env: this.env(options.env), cwd: options.cwd, stdio: [options.stdin === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] })
       let stdout = ''
+      const bytes: Buffer[] = []
       let stderr = ''
       const timer = setTimeout(() => child.kill('SIGTERM'), options.timeout)
-      child.stdout?.setEncoding('utf8')
+      if (options.encoding !== 'base64') child.stdout?.setEncoding('utf8')
       child.stderr?.setEncoding('utf8')
-      child.stdout?.on('data', (chunk: string) => {
-        stdout += chunk
+      child.stdout?.on('data', (chunk: string | Buffer) => {
+        if (typeof chunk === 'string') stdout += chunk
+        else bytes.push(chunk)
       })
       child.stderr?.on('data', (chunk: string) => {
         stderr += chunk
@@ -145,7 +149,7 @@ export class Git {
       })
       child.on('close', (code) => {
         clearTimeout(timer)
-        resolve({ code: code ?? -1, stdout, stderr })
+        resolve({ code: code ?? -1, stdout: options.encoding === 'base64' ? Buffer.concat(bytes).toString('base64') : stdout, stderr })
       })
       if (child.stdin !== null) {
         // A git that exits before reading closes the pipe: that is its answer, not a fault.

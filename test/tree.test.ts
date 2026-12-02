@@ -135,7 +135,9 @@ describe('the full-window Tree', () => {
     target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }))
     const menu = document.querySelector<HTMLElement>('.ctx-menu')
     const labels = [...(menu?.querySelectorAll('.ctx-label') ?? [])].map((node) => node.textContent)
-    expect(labels).toEqual(expect.arrayContaining(['Copy the SHA', 'Open on GitHub', 'Make a branch here…', 'Cherry-pick onto js/deck-structure…', 'Revert in js/deck-structure…', 'Reset js/deck-structure to here…']))
+    expect(labels).toEqual(expect.arrayContaining(['Inspect its changes', 'Copy the SHA', 'Open on GitHub', 'Make a branch here…', 'Cherry-pick onto js/deck-structure…', 'Revert in js/deck-structure…', 'Reset js/deck-structure to here…']))
+    expect(document.activeElement?.textContent).toMatch(/Inspect its changes/)
+    menu?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
     expect(document.activeElement?.textContent).toMatch(/Copy the SHA/)
     menu?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }))
     expect(document.activeElement?.textContent).toMatch(/Copy the short SHA/)
@@ -193,5 +195,207 @@ describe('the full-window Tree', () => {
     await frame()
     expect(engine.snapshot().working?.state).toBe('ready')
     expect(document.querySelector<HTMLSelectElement>('.tree-branch')?.value).toBe('main')
+  })
+})
+
+/** A commit inspected in the full window (SPECS §6.7): its files, and each one's diff. */
+describe('a commit inspected', () => {
+  beforeEach(() => {
+    window.localStorage.clear()
+    window.history.replaceState(null, '', '/?still')
+    copied.length = 0
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: (text: string) => Promise.resolve(void copied.push(text)) } })
+  })
+
+  afterEach(() => {
+    for (const [type, listener, options] of listening.splice(0)) window.removeEventListener(type, listener, options)
+    document.body.replaceChildren()
+  })
+
+  const REPO = 'js2264/chromosomix'
+  const inspecting = (): boolean => tree()?.classList.contains('is-inspecting') === true
+  const files = (): string[] => [...document.querySelectorAll<HTMLElement>('.commit-file')].map((node) => node.dataset['file'] ?? '')
+  const chosenFile = (): string | undefined => document.querySelector<HTMLElement>('.commit-file.is-selected')?.dataset['file']
+  const rowOf = (sha: string): HTMLElement | null => document.querySelector<HTMLElement>(`.tree-row[data-sha="${sha}"]`)
+  /** The engine answers on promises, and highlight.js comes as a chunk of its own: a few turns of the loop. */
+  const settle = async (): Promise<void> => {
+    for (let turn = 0; turn < 6; turn += 1) await frame()
+  }
+
+  /** Choose a commit of the history by its subject; its SHA. */
+  async function choose(subject: string): Promise<string> {
+    const node = rows().find((each) => each.textContent?.includes(subject))
+    if (node === undefined) throw new Error(`no commit “${subject}”`)
+    node.click()
+    await frame()
+    return node.dataset['sha'] ?? ''
+  }
+
+  /** Every line the diff shows on the new side, against the file as the commit left it. */
+  async function linesAgree(engine: DemoEngine, sha: string, path: string): Promise<number> {
+    const blob = (await engine.act({ kind: 'blob', repo: REPO, ref: sha, path })).blob
+    const after = (blob?.text ?? '').split('\n')
+    const lines = [...document.querySelectorAll<HTMLElement>('.diff-table.is-unified .diff-line:not(.is-del)')]
+    for (const line of lines) {
+      const number = Number(line.querySelectorAll('.diff-num')[1]?.textContent)
+      expect(line.querySelector('.diff-text')?.textContent).toBe(after[number - 1])
+    }
+    return lines.length
+  }
+
+  it('opens on Enter in place of the history, lists every file the commit changed, draws the first one’s diff line for line, and goes back on Escape', async () => {
+    const { engine } = mount()
+    await openOn(REPO)
+    const sha = await choose('Analysis: insulation boundaries')
+    press('Enter')
+    await settle()
+    expect(inspecting()).toBe(true)
+    expect(document.querySelector('.commit-title')?.textContent).toMatch(/^Analysis: insulation boundaries/)
+    const detail = (await engine.act({ kind: 'commit', repo: REPO, sha })).commit
+    expect([...files()].sort()).toEqual(detail?.files.map((each) => each.path).sort())
+    expect(document.querySelector('.commit-source')?.textContent).toMatch(/^read from the working clone · against [0-9a-f]{7}/)
+    // The first file of the list is the one shown, every line where the file at the commit has it.
+    const path = chosenFile() ?? ''
+    expect(path).toBe(files()[0])
+    expect(document.querySelector('.diff-path strong')?.textContent).toBe(path)
+    expect(await linesAgree(engine, sha, path)).toBeGreaterThan(0)
+    expect(document.querySelectorAll('.diff-line.is-add').length + document.querySelectorAll('.diff-line.is-del').length).toBeGreaterThan(0)
+    // The words that changed in a line, marked on both sides; the code coloured as TypeScript.
+    expect(document.querySelectorAll('.diff-line.is-add mark.diff-word').length).toBeGreaterThan(0)
+    expect(document.querySelectorAll('.diff-line.is-del mark.diff-word').length).toBeGreaterThan(0)
+    expect(document.querySelectorAll('.diff-text .hljs-keyword').length).toBeGreaterThan(0)
+    // The SHA in its head, and a file's path, each copied once.
+    document.querySelector<HTMLButtonElement>('.commit-head .tree-sha')?.click()
+    document.querySelector<HTMLButtonElement>('.diff-file-acts [data-copy]')?.click()
+    await frame()
+    expect(copied).toEqual([sha, path])
+    press('Escape')
+    await frame()
+    expect(inspecting()).toBe(false)
+    expect(open()).toBe(true)
+    expect(document.querySelector<HTMLElement>('.tree-row.is-selected')?.dataset['sha']).toBe(sha)
+    press('Escape')
+    expect(open()).toBe(false)
+  })
+
+  it('moves between files on j and k, filters them, lays the diff side by side on s and back on u, and sets whitespace aside on w', async () => {
+    mount()
+    await openOn(REPO)
+    await choose('Pairs QC: the four orientations')
+    press('Enter')
+    await settle()
+    const list = files()
+    expect(list.length).toBeGreaterThan(1)
+    expect(chosenFile()).toBe(list[0])
+    press('j', 'KeyJ')
+    await settle()
+    expect(chosenFile()).toBe(list[1])
+    expect(document.querySelector('.diff-path strong')?.textContent).toBe(list[1])
+    press('k', 'KeyK')
+    await settle()
+    expect(chosenFile()).toBe(list[0])
+
+    press('s', 'KeyS')
+    await settle()
+    expect(document.querySelector('.diff-table')?.classList.contains('is-split')).toBe(true)
+    // Each row: a number and the code before, a number and the code after; a side with no line left empty.
+    expect([...document.querySelectorAll('.diff-line')].every((node) => node.children.length === 4)).toBe(true)
+    expect(document.querySelectorAll('.diff-code.is-empty').length).toBeGreaterThan(0)
+    expect(window.localStorage.getItem('ght:diff:layout')).toBe('split')
+    press('w', 'KeyW')
+    await settle()
+    expect(document.querySelector('[data-diff-toggle="whitespace"]')?.getAttribute('aria-pressed')).toBe('true')
+    expect(window.localStorage.getItem('ght:diff:whitespace')).toBe('1')
+    press('u', 'KeyU')
+    await settle()
+    expect(document.querySelector('.diff-table')?.classList.contains('is-unified')).toBe(true)
+
+    const filter = document.querySelector<HTMLInputElement>('.commit-filter-input')
+    if (filter === null) throw new Error('no filter')
+    filter.value = 'test'
+    filter.dispatchEvent(new Event('input', { bubbles: true }))
+    await frame()
+    expect(files().length).toBeGreaterThan(0)
+    expect(files().every((path) => path.includes('test'))).toBe(true)
+    filter.value = 'nothing is called this'
+    filter.dispatchEvent(new Event('input', { bubbles: true }))
+    await frame()
+    expect(files()).toEqual([])
+    expect(document.querySelector('.commit-tree')?.textContent).toMatch(/No file’s path matches/)
+  })
+
+  it('shows the lines a diff leaves out between hunks when asked, read from the file at the commit', async () => {
+    const { engine } = mount()
+    await openOn(REPO)
+    const sha = await choose('Analysis: insulation boundaries')
+    press('Enter')
+    await settle()
+    const path = chosenFile() ?? ''
+    const before = document.querySelectorAll('.diff-line').length
+    const first = document.querySelector('.diff-gap')
+    expect(first?.textContent).toMatch(/\d+ unchanged lines/)
+    ;[...(first?.querySelectorAll<HTMLButtonElement>('.diff-gap-button') ?? [])].find((node) => node.textContent === 'all')?.click()
+    await settle()
+    expect(document.querySelectorAll('.diff-line').length).toBeGreaterThan(before)
+    // The file from its first line now, and every line still where the file has it.
+    expect(document.querySelector('.diff-line')?.querySelectorAll('.diff-num')[1]?.textContent).toBe('1')
+    await linesAgree(engine, sha, path)
+    // Twenty more at the foot.
+    const foot = [...document.querySelectorAll<HTMLButtonElement>('.diff-gap-button')].find((node) => node.textContent?.startsWith('↓'))
+    const shown = document.querySelectorAll('.diff-line').length
+    foot?.click()
+    await settle()
+    expect(document.querySelectorAll('.diff-line').length).toBeGreaterThan(shown)
+    await linesAgree(engine, sha, path)
+  })
+
+  it('shows an image before and after it changed', async () => {
+    mount()
+    await openOn(REPO)
+    await choose('Deck: equal cells whatever')
+    press('Enter')
+    await settle()
+    document.querySelector<HTMLElement>('.commit-file[data-file="docs/images/deck.png"]')?.click()
+    await settle()
+    expect(document.querySelector('.diff-status')?.textContent).toBe('modified')
+    const images = [...document.querySelectorAll<HTMLImageElement>('.diff-image img')]
+    expect(images.map((node) => node.alt)).toEqual(['docs/images/deck.png, before', 'docs/images/deck.png, after'])
+    expect(images.every((node) => node.src.startsWith('data:image/png;base64,'))).toBe(true)
+    expect(images[0]?.src).not.toBe(images[1]?.src)
+  })
+
+  it('opens on a file from the side’s list, from the commit’s menu or on a double click, and steps to the commit under it in the history', async () => {
+    mount()
+    await openOn(REPO)
+    const sha = await choose('Analysis: insulation boundaries')
+    const name = [...document.querySelectorAll<HTMLElement>('[data-inspect-path]')].at(-1)
+    const path = name?.dataset['inspectPath']
+    expect(path).toBeDefined()
+    name?.click()
+    await settle()
+    expect(inspecting()).toBe(true)
+    expect(chosenFile()).toBe(path)
+    document.querySelector<HTMLButtonElement>('[data-commit-back]')?.click()
+    await frame()
+    expect(inspecting()).toBe(false)
+
+    rowOf(sha)?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 300, clientY: 200 }))
+    ;[...document.querySelectorAll<HTMLButtonElement>('.ctx-item')].find((node) => node.textContent?.includes('Inspect its changes'))?.click()
+    await settle()
+    expect(inspecting()).toBe(true)
+    press('Escape')
+    await frame()
+    expect(inspecting()).toBe(false)
+
+    // A double click on the row, off its links and buttons.
+    rowOf(sha)?.querySelector('.tree-author')?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
+    await settle()
+    expect(inspecting()).toBe(true)
+    const under = rows()[rows().findIndex((node) => node.dataset['sha'] === sha) + 1]
+    document.querySelector<HTMLButtonElement>('[data-commit-step="1"]')?.click()
+    await settle()
+    expect(document.querySelector('.commit-title')?.textContent).toBe(under?.querySelector('.tree-subject')?.textContent)
+    expect(document.querySelector<HTMLElement>('.tree-row.is-selected')?.dataset['sha']).toBe(under?.dataset['sha'])
+    expect(files().length).toBeGreaterThan(0)
   })
 })

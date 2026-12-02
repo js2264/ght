@@ -412,6 +412,29 @@ conflict, and the window shows them. What reaches GitHub — a push, a branch or
 pushed there — has the repository's branches, pull requests and releases asked about again, and its
 history fetched.
 
+### 3.10 A commit, read whole
+
+For the full-window Tree's side and the commit inspected (§6.6, §6.7) — asked for when a commit is
+chosen or inspected, never polled. Three questions the page sends the engine (`src/engine/sync.ts`
+`act`): a commit (`commit`), one file's change in it (`diff`), a file as a commit left it (`blob`),
+each **checked again** by the engine (`src/engine/actions.ts`): a repository ght tracks, a SHA of
+40 to 64 hexadecimal digits, a path relative and inside the repository.
+
+- **From the working clone**, when it has the commit — every commit made there, pushed or not, and
+  every one fetched (`node/working.ts`): its message, author and committer (`git log -1`); every
+  file it changed against its first parent, a root commit against the empty tree, renames found,
+  with the lines each gained and lost (`git diff-tree -r -M`, `--numstat` and `--name-status`); a
+  file's diff (`git diff --no-ext-diff -M -U3 <parent> <sha> -- <path>`, its old path too for a
+  rename; over 4 MB, too large); a file's content (`git cat-file`; 2 MB at most).
+- **From GitHub** otherwise: `GET /repos/{o}/{r}/commits/{sha}`, which lists 300 files a page,
+  each with its diff, followed to the tenth page — 3,000 files, the inspector saying when there
+  are more — and kept for the visit, the last twenty-four commits; a file with no diff there is
+  binary, or a rename with nothing changed, or, when it gained or lost lines, too large for GitHub's
+  API. A file's content is `GET /repos/{o}/{r}/contents/{path}?ref={sha}` (GitHub sends a megabyte
+  at most this way).
+- A file with a NUL in its first 8,000 bytes is **binary**, as git decides; a PNG, JPEG, GIF, WebP,
+  SVG or icon is read as a picture, to be shown before and after.
+
 ## 4. Repositories
 
 Every repository of every configured owner is tracked: forks too (shown with their parent, and
@@ -632,6 +655,10 @@ A key is printed on the control it presses — in its tooltip, beside a column's
 tab. Button labels are lowercase. A hint is one sentence. One word per thing: a **repository**, its
 **card**, a **run** of a **workflow**, a **pull request**, a **metarepo**.
 
+A narrow window folds the header before it runs past the edge: the tabs' keys go below 1,280 px,
+the search below 1,100 (`⌘K` or `Ctrl+K` still opens it), the tabs' words below 960 — each tab
+keeps its icon, and its name and key in its tooltip.
+
 ### 6.5 Live, in place
 
 The engine sends a repository's state whole whenever anything in it moves — a running workflow's
@@ -664,11 +691,12 @@ first. The selection stays as it was.
   checks and how many are fine, where the engine read them, the list of them under the pointer
   (§5.1); who wrote it; when, exactly under the pointer; and its short SHA, which **a click copies
   whole**. Every name is a link to GitHub, but a branch only this clone has. `j` and `k`, or the
-  arrows, move along the rows; `/` is the filter.
+  arrows, move along the rows; `/` is the filter; Enter, or a double click on a row, inspects the
+  commit (§6.7).
 - **The side**: the commit chosen, whole — its subject and message, what points at it, its SHA
   (copied by a click), who wrote it (a link) and when, when it was committed where that differs,
-  its parents (a click goes to one), and its files with what each gained and lost, as GitHub lists
-  them (`GET /repos/{owner}/{repo}/commits/{sha}`, once a commit, kept for the visit), and links to
+  its parents (a click goes to one), and every file it changed with what each gained and lost
+  (§3.10) — a click on one inspects the commit on that file — *browse the changes*, and links to
   it, its files and its comparison with the default branch on GitHub. Under it, the working clone
   (§3.9): its path (copied by a click); a merge, cherry-pick or revert stopped on conflicts, with
   *abort* and *continue*; the files in conflict, each with *this branch's side*, *the other side*,
@@ -677,14 +705,55 @@ first. The selection stays as it was.
   *drop*); the branches, each with how far it is from GitHub's, a click on its name switching to it
   and a menu of the rest; the tags; and *delete this clone*.
 - **The right-click menu** (`src/ui/ContextMenu.ts`), where the pointer is, also on Shift+F10 or the
-  menu key for the commit chosen: on a commit, *copy its SHA*, *its short SHA*, *its subject*, *open
-  it on GitHub*, *browse its files*, *compare it with the default branch*, and, with a working clone,
+  menu key for the commit chosen: on a commit, *inspect its changes* (§6.7), *copy its SHA*, *its
+  short SHA*, *its subject*, *open it on GitHub*, *browse its files*, *compare it with the default branch*, and, with a working clone,
   *make a branch here*, *tag it*, *check it out*, *cherry-pick it onto* the branch checked out,
   *revert it*, *reset to it*; on a branch, *switch to it*, *merge it into* the branch checked out,
   *make a branch here*, *push it*, *rename it*, *delete it here*, *delete it on GitHub*, *open it on
   GitHub*, *compare it*, *copy its name*; on a tag, *push it*, *delete it here*, *open its release*;
   on a pull request, *open it*. The arrows walk it, Enter does the item, Escape closes it; what
   cannot be done is greyed, its tooltip saying why. Each git operation is confirmed as §3.9 says.
+
+### 6.7 A commit inspected
+
+Every file a commit changed, and each one's diff, in the full window in place of the history
+(`src/ui/tree/CommitView.ts`), read as §3.10 says. Opened from the history (Enter, a double click,
+the menu's *inspect its changes*) or from the side (*browse the changes*, or a file's name, which
+opens on that file); Escape, or *history*, goes back to the history on the same commit.
+
+- **The head**: the commit's subject (its message whole under the pointer), its short SHA (a click
+  copies it whole), who wrote it and when, how many files and lines it changed; *newer* and *older*,
+  the commits above and under it in the history; the layout, **unified** or **side by side**;
+  *ignore whitespace*, which reads a line changed only in its spaces as unchanged; *wrap lines*; and
+  where it was read — the working clone, or GitHub — against which parent, a merge's first, and a
+  link to it on GitHub. The layout, whitespace and wrapping are kept as preferences.
+- **The files**: a tree of every file the commit changed, a folder that holds one folder alone
+  folded into it (`src/ui`), folders opened and closed by a click; each file with its status — a
+  letter in a box, *A* added, *M* modified, *D* deleted, *R* renamed, its word in the tooltip —
+  and the lines it gained and lost. A filter by path (`/`) lists the files that match, whole; Enter
+  or ↓ goes back to the list, Escape empties the filter first. The first file is shown when a
+  commit opens.
+- **The diff** of the file chosen, under a head with its status, its path (the old one before a
+  rename), its counts, and *path* (copied), *the file* and *before* (the file at the commit and at
+  its parent on GitHub) and *its history* on GitHub. Each hunk is headed by its place and the
+  function git names; each line has its numbers before and after, its sign and its code. In a
+  line changed in a few words, **the words that changed** are marked on both sides; a line
+  rewritten through is not, its colour says it. The code is **coloured as its language** is —
+  highlight.js, with chromokit's code tokens, a chunk loaded the first time a diff is drawn — and
+  plain until then, or for a language it does not know. **The lines a diff leaves out** between
+  hunks, and before the first and after the last, are a row that says how many, and shows twenty
+  more from either side, or all, read from the file as the commit left it. Side by side, a line
+  taken out faces the line put in its place, and a side with no line is hatched. A diff is drawn
+  3,000 lines at most until asked for all.
+- **What is not lines** is said in words: an image is shown before and after, each with its size;
+  a binary file, a rename with nothing changed, a diff too large for GitHub's API (with the way to
+  it on GitHub, or a working clone, which reads it whole).
+- **Colour is never the only cue**: a line put in and a line taken out are tinted with two of
+  chromokit's plot series — the series are the colours for telling lines apart — and always carry
+  their sign, `+` or `−`, and their numbers on one side only.
+- **Keys**: `j` and `k`, or the arrows in the list, the next and previous file; `]` and `[` the
+  next and previous hunk; `u` and `s` unified or side by side; `w` whitespace; `/` the filter;
+  Escape back to the history.
 
 ## 7. Keys
 
@@ -694,11 +763,13 @@ first. The selection stays as it was.
 | `\` | the repository drawer |
 | `n` | the inbox (§6.3) |
 | `f` | the activity feed |
-| `g` | the full-window Tree (§6.6); in it, `j` `k` move along the commits and `/` filters them |
+| `g` | the full-window Tree (§6.6); in it, `j` `k` move along the commits, `/` filters them, and Enter inspects the one chosen (§6.7) |
+| `j` `k`, `]` `[` | inspecting a commit: the next or previous file, the next or previous hunk |
+| `u` `s`, `w` | inspecting a commit: the diff unified or side by side; whitespace set aside or not |
 | `1` `2` `3` `4` | fold or open a column |
 | `j` `k` | the next or previous card (a metarepo, then its cards) |
 | `Shift+J` `Shift+K` | move the selected card or metarepo one place later or earlier (§5.5) |
-| `Esc` | close a menu or a dialog; then the full-window Tree; then the status bar's panel; then the drawer; with all closed, let go of the selection |
+| `Esc` | close a menu or a dialog; then the commit inspected; then the full-window Tree; then the status bar's panel; then the drawer; with all closed, let go of the selection |
 | `o` | the selected repository on GitHub |
 | `/` | the filter box |
 | `r` `t` | issues, releases — the same row, by place |

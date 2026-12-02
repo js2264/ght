@@ -10,11 +10,12 @@
  * that stopping, resolving, continuing and aborting can be seen.
  */
 
-import type { CommitDetail, CommitFile, GitOp, GraphCommit, GraphRef, Layout, Person, RepoState, Working, WorkingFile, WorkingStash } from '../model'
+import type { CommitDetail, FileBlob, FileDiff, GitOp, GraphCommit, GraphRef, Layout, Person, RepoState, Working, WorkingFile, WorkingStash } from '../model'
 import { NOBODY } from '../model'
 import { judgeBranches } from '../branches'
 import { demoGraph } from './graph'
 import { COLLABORATOR, DEPENDABOT, OWNER, STUDENT, rng } from './data'
+import { demoChanges } from './files'
 
 /** Where the demo says its clones are: made up, as the rest. */
 export const DEMO_FOLDER = '~/Code/ght'
@@ -165,24 +166,22 @@ export class DemoClones {
     return false
   }
 
-  /** Everything known of a commit, made up from what the demo's history says of it. */
+  /** A commit of the clone's or of GitHub's, as the demo's history has it. */
+  private commitOf(state: RepoState, sha: string): GraphCommit | undefined {
+    return [...(this.clones.get(state.repo.key)?.made ?? []), ...demoGraph(state).commits].find((each) => each.sha === sha)
+  }
+
+  /** Everything known of a commit, its files made up (src/demo/files.ts): read from the clone when it has the commit, else as GitHub would list it. */
   detail(state: RepoState, sha: string): CommitDetail | null {
-    const clone = this.clones.get(state.repo.key)
-    const commit = [...(clone?.made ?? []), ...demoGraph(state).commits].find((each) => each.sha === sha)
+    const commit = this.commitOf(state, sha)
     if (commit === undefined) return null
-    const random = rng(parseInt(sha.slice(0, 8), 16))
-    // The part a subject names before its colon, or the dependencies a bump moves.
-    const area = commit.subject.includes(':') ? (commit.subject.split(':')[0] ?? 'src').toLowerCase().replace(/[^a-z]+/g, '-').replace(/^-|-$/g, '') || 'src' : /^bump/i.test(commit.subject) ? 'deps' : 'core'
-    const files: CommitFile[] = Array.from({ length: 1 + Math.floor(random() * 4) }, (_, index) => {
-      const additions = Math.floor(random() * 60)
-      const deletions = Math.floor(random() * 25)
-      return { path: index === 0 ? `src/${area}/index.ts` : index === 1 ? `test/${area}.test.ts` : index === 2 ? `docs/${area}.md` : 'CHANGELOG.md', from: null, status: index === 1 && random() < 0.4 ? 'added' : 'modified', additions, deletions }
-    })
+    const changes = demoChanges(state, commit)
     const people: Person[] = [OWNER, COLLABORATOR, STUDENT, DEPENDABOT]
     const author = people.find((person) => person.login === commit.author || person.name === commit.author) ?? { ...NOBODY, name: commit.author }
+    const files = changes.map((change) => change.file)
     return {
       sha,
-      message: `${commit.subject}\n\nMade up, like the rest of the demo: its files and their changes are sample numbers.`,
+      message: `${commit.subject}\n\nMade up, like the rest of the demo: its files and their lines are samples, the same every time.`,
       author,
       authoredAt: commit.date,
       committedAt: commit.date,
@@ -192,7 +191,32 @@ export class DemoClones {
       additions: files.reduce((sum, file) => sum + file.additions, 0),
       deletions: files.reduce((sum, file) => sum + file.deletions, 0),
       url: `${state.repo.url}/commit/${sha}`,
+      source: this.clones.has(state.repo.key) ? 'clone' : 'github',
+      base: commit.parents[0] ?? null,
     }
+  }
+
+  /** One file's change in a commit. */
+  diff(state: RepoState, sha: string, path: string): FileDiff | null {
+    const commit = this.commitOf(state, sha)
+    const change = commit === undefined ? undefined : demoChanges(state, commit).find((each) => each.file.path === path)
+    if (change === undefined) return null
+    return { path, from: change.file.from, status: change.file.status, patch: change.patch === '' ? null : change.patch, binary: change.image !== null, tooLarge: false, additions: change.file.additions, deletions: change.file.deletions }
+  }
+
+  /** A file at a commit: after a commit that changed it, or before it, at its parent. */
+  blob(state: RepoState, ref: string, path: string): FileBlob | null {
+    const commits = [...(this.clones.get(state.repo.key)?.made ?? []), ...demoGraph(state).commits]
+    const at = commits.find((each) => each.sha === ref)
+    const after = at === undefined ? undefined : demoChanges(state, at).find((each) => each.file.path === path)
+    // Or the file as a child of `ref` found it, before its change.
+    const child = after === undefined ? commits.find((each) => each.parents[0] === ref && demoChanges(state, each).some((change) => (change.file.from ?? change.file.path) === path)) : undefined
+    const before = child === undefined ? undefined : demoChanges(state, child).find((change) => (change.file.from ?? change.file.path) === path)
+    const change = after ?? before
+    if (change === undefined) return null
+    const text = after !== undefined ? change.after : change.before
+    const image = change.image === null ? null : after !== undefined ? change.image.after : change.image.before
+    return { path, ref, text: image === null ? text : null, binary: image !== null, size: image === null ? text.length : image.length, tooLarge: false, image }
   }
 
   /** Do to the made-up clone what git would; a refusal is thrown, as git's would be. */

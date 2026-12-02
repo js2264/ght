@@ -182,6 +182,42 @@ describe('a working clone', () => {
     expect((await clones.read(folder, KEY, { limit: 5 })).files.every((file) => file.staged !== null)).toBe(true)
   })
 
+  it('reads a commit whole — renames, counts, a binary file — and each file’s diff and contents', async () => {
+    // A commit with a rename, a change and an image.
+    git(dir, 'mv', 'README.md', 'README.rst')
+    writeFileSync(join(dir, 'plot.py'), 'legend = "outside"\ntitle = "Contacts"\n')
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+    writeFileSync(join(dir, 'dot.png'), png)
+    git(dir, 'add', 'plot.py', 'dot.png')
+    await clones.run(folder, KEY, { op: 'commit', message: 'Rename the readme, title the plot, add a dot' }, CONTEXT)
+    const head = git(dir, 'rev-parse', 'HEAD')
+    expect(await clones.hasCommit(folder, KEY, head)).toBe(true)
+    expect(await clones.hasCommit(folder, KEY, 'f'.repeat(40))).toBe(false)
+
+    const commit = await clones.show(folder, KEY, head, 'https://github.com/octo/alpha')
+    expect(commit).toMatchObject({ sha: head, source: 'clone', base: git(dir, 'rev-parse', 'HEAD~1'), message: 'Rename the readme, title the plot, add a dot', author: { name: 'Reader', login: null, url: null } })
+    // In git's order: by path, byte by byte, a rename where its old path falls.
+    expect(commit.files.map((file) => [file.status, file.path, file.from, file.additions, file.deletions])).toEqual([
+      ['renamed', 'README.rst', 'README.md', 0, 0],
+      ['added', 'dot.png', null, 0, 0],
+      ['modified', 'plot.py', null, 1, 0],
+    ])
+
+    const diff = await clones.diff(folder, KEY, head, 'plot.py')
+    expect(diff).toMatchObject({ path: 'plot.py', status: 'modified', binary: false, tooLarge: false, additions: 1 })
+    expect(diff.patch?.startsWith('@@ ')).toBe(true)
+    expect(diff.patch).toContain('+title = "Contacts"')
+    expect(await clones.diff(folder, KEY, head, 'dot.png')).toMatchObject({ binary: true, patch: null })
+    expect(await clones.diff(folder, KEY, head, 'README.rst')).toMatchObject({ status: 'renamed', from: 'README.md', patch: null })
+    await expect(clones.diff(folder, KEY, head, 'nowhere.txt')).rejects.toThrow(/did not change/)
+
+    expect(await clones.blob(folder, KEY, head, 'plot.py')).toMatchObject({ text: 'legend = "outside"\ntitle = "Contacts"\n', binary: false, image: null })
+    const image = await clones.blob(folder, KEY, head, 'dot.png')
+    expect(image).toMatchObject({ binary: true, text: null, size: png.length })
+    expect(image.image).toBe(`data:image/png;base64,${png.toString('base64')}`)
+    await expect(clones.blob(folder, KEY, head, 'nowhere.txt')).rejects.toThrow(/is not in/)
+  })
+
   it('is deleted whole only when ght made it, inside the folder', async () => {
     const elsewhere = join(root, 'clones', 'octo', 'beta')
     execFileSync('git', ['clone', '--quiet', origin, elsewhere], { env: ENV, stdio: 'ignore' })
@@ -261,6 +297,10 @@ describe('the engine and a working clone', () => {
         cloned = false
         return Promise.resolve()
       },
+      hasCommit: () => Promise.resolve(false),
+      show: () => Promise.reject(new Error('not here')),
+      diff: () => Promise.reject(new Error('not here')),
+      blob: () => Promise.reject(new Error('not here')),
     }
     return { working, calls }
   }
@@ -316,6 +356,63 @@ describe('the engine and a working clone', () => {
       await settle(() => engine.snapshot().repos.length === 1)
       expect(engine.snapshot().status.clones).toMatchObject({ able: false, absent: 'A browser tab cannot run git.' })
       expect(await engine.act({ kind: 'git', repo: 'octo/alpha', git: { op: 'fetch' } })).toEqual({ ok: false, message: 'A browser tab cannot run git.' })
+    } finally {
+      engine.stop()
+    }
+  })
+})
+
+describe('a commit inspected through GitHub', () => {
+  const sha = 'b'.repeat(40)
+  const base = 'c'.repeat(40)
+  const json = (body: unknown, headers: Record<string, string> = {}): Response => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json', etag: `"${Math.random()}"`, ...headers } })
+
+  it('reads every page of its files, each diff from what it brought, and a file at the commit', async () => {
+    let commitPages = 0
+    const fetcher = (async (input: RequestInfo | URL) => {
+      const url = new URL(String(input))
+      if (url.pathname === '/user') return json({ login: 'octo', type: 'User' })
+      if (url.pathname === '/user/repos') return json([{ name: 'alpha', owner: { login: 'octo' }, html_url: 'https://github.com/octo/alpha', default_branch: 'main', pushed_at: '2026-12-01T10:00:00Z', permissions: { admin: true, push: true } }])
+      if (url.pathname === `/repos/octo/alpha/commits/${sha}`) {
+        commitPages += 1
+        return json(
+          {
+            sha,
+            html_url: `https://github.com/octo/alpha/commit/${sha}`,
+            commit: { message: 'Plots: the legend outside', author: { name: 'Octo', date: '2026-12-01T10:00:00Z' }, committer: { name: 'Octo', date: '2026-12-01T10:00:00Z' } },
+            author: { login: 'octo', html_url: 'https://github.com/octo', type: 'User' },
+            parents: [{ sha: base }],
+            stats: { additions: 5003, deletions: 1 },
+            files: [
+              { filename: 'src/plot.ts', status: 'modified', additions: 1, deletions: 1, patch: '@@ -1 +1 @@\n-legend = true\n+legend = "outside"' },
+              { filename: 'docs/dot.png', status: 'added', additions: 0, deletions: 0 },
+              { filename: 'data/huge.tsv', status: 'modified', additions: 5000, deletions: 0 },
+            ],
+          },
+          { link: `<https://api.github.com/repositories/1/commits/${sha}?page=2>; rel="next"` },
+        )
+      }
+      if (url.pathname === `/repositories/1/commits/${sha}`) return json({ sha, commit: {}, files: [{ filename: 'README.md', previous_filename: 'README.rst', status: 'renamed', additions: 2, deletions: 0, patch: '@@ -1,0 +1,2 @@\n+a\n+b' }] })
+      if (url.pathname === '/repos/octo/alpha/contents/src/plot.ts') return json({ type: 'file', size: 18, encoding: 'base64', content: Buffer.from('legend = "outside"').toString('base64') })
+      return json([])
+    }) as typeof fetch
+    const engine = new GitHubEngine({ token: 't', config: { owners: [], include: [], exclude: [] }, fetch: fetcher })
+    engine.start()
+    try {
+      for (let index = 0; index < 100 && engine.snapshot().repos.length === 0; index += 1) await new Promise((resolve) => setTimeout(resolve, 10))
+      const commit = (await engine.act({ kind: 'commit', repo: 'octo/alpha', sha })).commit
+      expect(commit).toMatchObject({ source: 'github', base, more: false, author: { login: 'octo' } })
+      expect(commit?.files.map((file) => file.path)).toEqual(['src/plot.ts', 'docs/dot.png', 'data/huge.tsv', 'README.md'])
+      expect(commitPages).toBe(1)
+      // The diffs come from what the commit's pages brought: nothing is asked again.
+      expect((await engine.act({ kind: 'diff', repo: 'octo/alpha', sha, path: 'src/plot.ts' })).diff).toMatchObject({ patch: '@@ -1 +1 @@\n-legend = true\n+legend = "outside"', binary: false, tooLarge: false })
+      expect((await engine.act({ kind: 'diff', repo: 'octo/alpha', sha, path: 'docs/dot.png' })).diff).toMatchObject({ patch: null, binary: true, tooLarge: false })
+      expect((await engine.act({ kind: 'diff', repo: 'octo/alpha', sha, path: 'data/huge.tsv' })).diff).toMatchObject({ patch: null, binary: false, tooLarge: true })
+      expect((await engine.act({ kind: 'diff', repo: 'octo/alpha', sha, path: 'README.md' })).diff).toMatchObject({ from: 'README.rst', status: 'renamed' })
+      expect(commitPages).toBe(1)
+      expect((await engine.act({ kind: 'blob', repo: 'octo/alpha', ref: sha, path: 'src/plot.ts' })).blob).toMatchObject({ text: 'legend = "outside"', binary: false, size: 18 })
+      // A path that climbs out of the repository is never asked for.
+      expect(await engine.act({ kind: 'blob', repo: 'octo/alpha', ref: sha, path: '../secrets' })).toMatchObject({ ok: false, message: 'No file was named.' })
     } finally {
       engine.stop()
     }

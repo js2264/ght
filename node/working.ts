@@ -23,9 +23,10 @@ import { spawn } from 'node:child_process'
 import { access, mkdir, readFile, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, join, sep } from 'node:path'
-import type { GitOp, GraphRef } from '../src/model'
+import type { CommitDetail, CommitFile, FileBlob, FileDiff, GitOp, GraphRef, Person } from '../src/model'
 import { LOG_FORMAT, parseLog } from '../src/engine/history'
-import { WORKING_REF_FORMAT, parseStashes, parseStatus, parseWorkingRefs, type Identity, type OperationContext, type WorkingRead, type WorkingReadOptions, type WorkingStore } from '../src/engine/working'
+import { MOST_BLOB, WORKING_REF_FORMAT, parseStashes, parseStatus, parseWorkingRefs, readBlob, type Identity, type OperationContext, type WorkingRead, type WorkingReadOptions, type WorkingStore } from '../src/engine/working'
+import { imageType } from '../src/diff'
 import { Git, Queue, lastLine, type Ran } from './git'
 
 const SECOND = 1000
@@ -110,6 +111,117 @@ export class WorkingClones implements WorkingStore {
   remove(folder: string, key: string): Promise<void> {
     const dir = this.where(folder, key)
     return this.queue.for(key, () => this.removeNow(folder, key, dir))
+  }
+
+  // ---- a commit, read whole (SPECS §3.10) -----------------------------------------------
+
+  async hasCommit(folder: string, key: string, sha: string): Promise<boolean> {
+    if (!/^[0-9a-f]{7,64}$/.test(sha) || !(await this.has(folder, key))) return false
+    const answer = await this.git.run(['cat-file', '-e', `${sha}^{commit}`], { cwd: this.where(folder, key), timeout: 30 * SECOND })
+    return answer.code === 0
+  }
+
+  show(folder: string, key: string, sha: string, repoUrl: string): Promise<CommitDetail> {
+    const dir = this.where(folder, key)
+    return this.queue.for(key, async () => {
+      const git = (args: string[]): Promise<Ran> => this.git.run(args, { cwd: dir, timeout: MINUTE })
+      const meta = await git(['log', '-1', '--format=%H%x00%P%x00%an%x00%ae%x00%aI%x00%cI%x00%B', '--end-of-options', sha])
+      if (meta.code !== 0) throw new Error(`There is no commit ${sha.slice(0, 7)} in this clone.`)
+      const [whole = '', parentList = '', name = '', email = '', authoredAt = '', committedAt = '', ...message] = meta.stdout.split('\u0000')
+      const parents = parentList.split(' ').filter((parent) => parent !== '')
+      const base = parents[0] ?? null
+      const files = await this.changes(dir, base, whole)
+      return {
+        sha: whole,
+        message: message.join('\u0000').replace(/\n+$/, ''),
+        author: personOf(name, email),
+        authoredAt,
+        committedAt,
+        parents,
+        files,
+        more: false,
+        additions: files.reduce((sum, file) => sum + file.additions, 0),
+        deletions: files.reduce((sum, file) => sum + file.deletions, 0),
+        url: `${repoUrl}/commit/${whole}`,
+        source: 'clone',
+        base,
+      }
+    })
+  }
+
+  diff(folder: string, key: string, sha: string, path: string): Promise<FileDiff> {
+    const dir = this.where(folder, key)
+    return this.queue.for(key, async () => {
+      const parents = (await this.git.run(['rev-list', '--parents', '-n', '1', '--end-of-options', sha], { cwd: dir, timeout: 30 * SECOND })).stdout.trim().split(' ')
+      const head = parents[0] ?? ''
+      if (!/^[0-9a-f]{40,64}$/.test(head)) throw new Error(`There is no commit ${sha.slice(0, 7)} in this clone.`)
+      const base = parents[1] ?? null
+      const file = (await this.changes(dir, base, head)).find((each) => each.path === path)
+      if (file === undefined) throw new Error(`${path} did not change in ${head.slice(0, 7)}.`)
+      const answer = await this.git.run(['diff', '--no-color', '--no-ext-diff', '-M', '-U3', await this.baseTree(dir, base), head, '--', ...(file.from === null ? [] : [file.from]), path], { cwd: dir, timeout: MINUTE })
+      if (answer.code !== 0) throw new Error(`The diff of ${path} could not be read: ${lastLine(answer.stderr)}`)
+      const binary = /^Binary files .* differ$/m.test(answer.stdout)
+      const at = answer.stdout.indexOf('\n@@')
+      const tooLarge = answer.stdout.length > 4 * 1024 * 1024
+      return { path, from: file.from, status: file.status, patch: binary || tooLarge || at < 0 ? null : answer.stdout.slice(at + 1), binary, tooLarge, additions: file.additions, deletions: file.deletions }
+    })
+  }
+
+  blob(folder: string, key: string, ref: string, path: string): Promise<FileBlob> {
+    const dir = this.where(folder, key)
+    return this.queue.for(key, async () => {
+      const object = `${ref}:${path}`
+      const sized = await this.git.run(['cat-file', '-s', object], { cwd: dir, timeout: 30 * SECOND })
+      if (sized.code !== 0) throw new Error(`${path} is not in ${ref.slice(0, 7)}.`)
+      const size = Number(sized.stdout.trim())
+      if (size > MOST_BLOB) return { path, ref, text: null, binary: false, size, tooLarge: true, image: null }
+      const read = await this.git.run(['cat-file', 'blob', object], { cwd: dir, timeout: MINUTE, encoding: 'base64' })
+      if (read.code !== 0) throw new Error(`${path} could not be read at ${ref.slice(0, 7)}: ${lastLine(read.stderr)}`)
+      return readBlob(path, ref, read.stdout, size, imageType(path))
+    })
+  }
+
+  /** What a commit's first parent is compared from: that parent, or the empty tree for a first commit. */
+  private async baseTree(dir: string, base: string | null): Promise<string> {
+    if (base !== null) return base
+    return (await this.git.run(['hash-object', '-t', 'tree', '/dev/null'], { cwd: dir, timeout: 30 * SECOND })).stdout.trim()
+  }
+
+  /** Every file a commit changed against its base, with its status and its counts, renames found as git finds them. */
+  private async changes(dir: string, base: string | null, sha: string): Promise<CommitFile[]> {
+    const from = await this.baseTree(dir, base)
+    const run = (format: string): Promise<Ran> => this.git.run(['diff-tree', '-r', '-M', '-z', format, from, sha], { cwd: dir, timeout: MINUTE })
+    const [counted, named] = await Promise.all([run('--numstat'), run('--name-status')])
+    if (counted.code !== 0 || named.code !== 0) throw new Error(`The commit's files could not be read: ${lastLine(counted.stderr || named.stderr)}`)
+    const counts = new Map<string, { additions: number; deletions: number }>()
+    const numbers = counted.stdout.split('\u0000')
+    for (let index = 0; index < numbers.length; index += 1) {
+      const [added = '', deleted = '', path = ''] = (numbers[index] ?? '').split('\t')
+      if (added === '' && deleted === '') continue
+      // A rename's counts come with an empty path, then its two paths.
+      const name = path === '' ? (numbers[index + 2] ?? '') : path
+      if (path === '') index += 2
+      counts.set(name, { additions: Number(added) || 0, deletions: Number(deleted) || 0 })
+    }
+    const files: CommitFile[] = []
+    const names = named.stdout.split('\u0000')
+    for (let index = 0; index < names.length; index += 1) {
+      const code = names[index] ?? ''
+      if (code === '') continue
+      const letter = code[0]
+      if (letter === 'R' || letter === 'C') {
+        const old = names[index + 1] ?? ''
+        const path = names[index + 2] ?? ''
+        index += 2
+        files.push({ path, from: old, status: letter === 'R' ? 'renamed' : 'copied', ...(counts.get(path) ?? { additions: 0, deletions: 0 }) })
+        continue
+      }
+      const path = names[index + 1] ?? ''
+      index += 1
+      const status: CommitFile['status'] = letter === 'A' ? 'added' : letter === 'D' ? 'removed' : letter === 'M' ? 'modified' : 'changed'
+      files.push({ path, from: null, status, ...(counts.get(path) ?? { additions: 0, deletions: 0 }) })
+    }
+    return files
   }
 
   // ---- reading -----------------------------------------------------------------
@@ -505,4 +617,14 @@ function readOwnIdentity(): Promise<Identity | null> {
       child.on('close', () => resolve(out.trim()))
     })
   return Promise.all([read('user.name'), read('user.email')]).then(([name, email]) => (name !== '' && email !== '' ? { name, email } : null))
+}
+
+/**
+ * Who wrote a commit, as the clone has it: a name and an email. GitHub's own
+ * addresses (`12345+login@users.noreply.github.com`) say the login, and with
+ * it a page on GitHub; any other address is never shown.
+ */
+function personOf(name: string, email: string): Person {
+  const login = /^(?:\d+\+)?([A-Za-z0-9-]+(?:\[bot\])?)@users\.noreply\.github\.com$/.exec(email)?.[1] ?? null
+  return { login, name: name || login || 'unknown', avatar: null, url: login === null ? null : `https://github.com/${login}`, bot: login?.endsWith('[bot]') ?? false }
 }

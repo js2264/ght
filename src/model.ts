@@ -288,6 +288,8 @@ export type Action =
   | { kind: 'approve'; repo: string; pull: number; body: string }
   | { kind: 'merge'; repo: string; pull: number; method: MergeMethod }
   | { kind: 'commit'; repo: string; sha: string }
+  | { kind: 'diff'; repo: string; sha: string; path: string }
+  | { kind: 'blob'; repo: string; ref: string; path: string }
   | { kind: 'git'; repo: string; git: GitOp }
 
 /**
@@ -347,11 +349,42 @@ export interface CommitDetail {
   committedAt: string
   parents: string[]
   files: CommitFile[]
-  /** More files than GitHub lists in one answer. */
+  /** More files than could be listed: past GitHub's three thousand. */
   more: boolean
   additions: number
   deletions: number
   url: string
+  /** Where it was read: the working clone, which has every commit made there, or GitHub. */
+  source: 'clone' | 'github'
+  /** What it is compared with: its first parent, or `null` for a first commit. */
+  base: string | null
+}
+
+/** One file's change in a commit, as the diff browser draws it (SPECS §6.7). */
+export interface FileDiff {
+  path: string
+  from: string | null
+  status: CommitFile['status']
+  /** The unified diff's hunks, from the first `@@`; `null` when there is none to show. */
+  patch: string | null
+  binary: boolean
+  /** The source would not give it whole: GitHub leaves a file's patch out past its limits. */
+  tooLarge: boolean
+  additions: number
+  deletions: number
+}
+
+/** A file as it is at a commit: the lines a diff leaves out, or an image shown before and after. */
+export interface FileBlob {
+  path: string
+  ref: string
+  /** Its text, or `null`: binary, or too large to read. */
+  text: string | null
+  binary: boolean
+  size: number
+  tooLarge: boolean
+  /** An image, as a data URL. */
+  image: string | null
 }
 
 export interface ActionResult {
@@ -364,6 +397,10 @@ export interface ActionResult {
   checks?: CheckItem[]
   /** For `commit`: everything known of it. */
   commit?: CommitDetail
+  /** For `diff`: one file's change. */
+  diff?: FileDiff
+  /** For `blob`: a file at a commit. */
+  blob?: FileBlob
 }
 
 /** Where a package is published: the three registries ght reads (SPECS §3.5). */

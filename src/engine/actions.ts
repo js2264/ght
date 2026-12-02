@@ -10,7 +10,7 @@
 
 import type { Action, MergeMethod } from '../model'
 import { REPO_KEY } from '../model'
-import { checkGitOp } from './working'
+import { checkGitOp, isClonePath } from './working'
 
 const METHODS: MergeMethod[] = ['merge', 'squash', 'rebase']
 /** A branch or a tag, as git allows one: no `..`, no space, no control character, no leading dash. */
@@ -44,6 +44,15 @@ export function checkAction(value: unknown, tracked: (key: string) => boolean): 
     case 'commit': {
       const sha = body['sha']
       return typeof sha === 'string' && /^[0-9a-f]{40,64}$/.test(sha) ? { kind, repo, sha } : 'No commit was named.'
+    }
+    case 'diff':
+    case 'blob': {
+      // A file of a commit, by its path in the repository: relative, and nothing that climbs out.
+      const sha = body[kind === 'diff' ? 'sha' : 'ref']
+      const path = body['path']
+      if (typeof sha !== 'string' || !/^[0-9a-f]{40,64}$/.test(sha)) return 'No commit was named.'
+      if (typeof path !== 'string' || !isClonePath(path)) return 'No file was named.'
+      return kind === 'diff' ? { kind, repo, sha, path } : { kind, repo, ref: sha, path }
     }
     case 'git': {
       // A working clone's operation (SPECS §3.9), checked as its own (src/engine/working.ts).

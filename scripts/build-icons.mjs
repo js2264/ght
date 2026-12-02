@@ -139,6 +139,17 @@ const LUCIDE = [
   'git-branch-plus',
   'clock-arrow-left',
   'list-filter',
+  // the diff browser
+  'arrow-left',
+  'text-wrap',
+  'columns-2',
+  'rows-2',
+  'image',
+  'folder-open',
+  'file',
+  'chevrons-up-down',
+  'space',
+  'list',
 ]
 
 /** Brand marks, from Simple Icons, drawn filled: GitHub's, and the registries' for the package filters (bioconda's own is not there: conda's stands for it). */

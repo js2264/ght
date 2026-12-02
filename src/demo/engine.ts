@@ -172,6 +172,14 @@ export class DemoEngine implements EngineClient {
         const commit = state === undefined ? null : this.clones.detail(state, action.sha)
         return commit === null ? refuse('ght does not know that commit.') : Promise.resolve({ ok: true, message: '', commit })
       }
+      case 'diff': {
+        const diff = state === undefined ? null : this.clones.diff(state, action.sha, action.path)
+        return diff === null ? refuse(`${action.path} did not change in that commit.`) : Promise.resolve({ ok: true, message: '', diff })
+      }
+      case 'blob': {
+        const blob = state === undefined ? null : this.clones.blob(state, action.ref, action.path)
+        return blob === null ? refuse(`${action.path} is not in that commit.`) : Promise.resolve({ ok: true, message: '', blob })
+      }
       case 'git': {
         if (state === undefined) return refuse('No repository was named.')
         try {

@@ -20,7 +20,7 @@
  * right; the view rebuilds one card.
  */
 
-import type { Action, ActionResult, Budget, Change, ConfigPatch, EngineStatus, GitOp, Graph, GraphBranch, HookRepo, Hooks, Layout, PackageInfo, Person, Pull, Queues, Repo, RepoState, Snapshot, Working } from '../model'
+import type { Action, ActionResult, Budget, Change, CommitDetail, CommitFile, ConfigPatch, EngineStatus, GitOp, Graph, GraphBranch, HookRepo, Hooks, Layout, PackageInfo, Person, Pull, Queues, Repo, RepoState, Snapshot, Working } from '../model'
 import { REPO_KEY, activityOf, emptyState, repoKey } from '../model'
 import { isOnBoard, normalizeLayout } from '../layout'
 import { NO_HOOKS, applyChange, emptySnapshot, type EngineClient } from './client'
@@ -29,8 +29,9 @@ import type { HistoryStore } from './history'
 import { MAX_HOOKS, hookNews, type Forwarder } from './hooks'
 import { checkAction } from './actions'
 import { WORKFLOW_FILE_QUERY, dispatchInputs } from './workflows'
-import { CHECKS_QUERY, INFO_QUERY, PULLS_QUERY, REFS_QUERY, UNRELEASED_QUERY, graphChecks, graphBranches, graphInfo, graphPulls, graphUnreleased, restCommit, restIssues, restJobs, restNotices, restPerson, restReleases, restRepo, restRuns, restWorkflows, searchPull } from './map'
-import { REACHES_GITHUB, type Identity, type WorkingStore } from './working'
+import { CHECKS_QUERY, INFO_QUERY, PULLS_QUERY, REFS_QUERY, UNRELEASED_QUERY, graphChecks, graphBranches, graphInfo, graphPulls, graphUnreleased, restCommit, restCommitFiles, restIssues, restJobs, restNotices, restPerson, restReleases, restRepo, restRuns, restWorkflows, searchPull } from './map'
+import { MOST_BLOB, REACHES_GITHUB, readBlob, type Identity, type WorkingStore } from './working'
+import { imageType } from '../diff'
 import { Registries } from './registries'
 import { drawsRef, judgeBranches, maskSignature } from '../branches'
 import { budgetFactor, nextDue, tierOf, type Part } from './schedule'
@@ -151,6 +152,8 @@ export class GitHubEngine implements EngineClient {
   private workingOp: { key: string; message: string } | null = null
   /** The repositories that have a working clone in the folder. */
   private readonly cloned = new Set<string>()
+  /** The files GitHub listed for the last commits read, with their patches, for the diffs asked of them next. */
+  private readonly commitFiles = new Map<string, Array<CommitFile & { patch: string | null }>>()
   private hookChecking = false
   private pausedUntil = 0
   private statusQueued = false
@@ -322,11 +325,32 @@ export class GitHubEngine implements EngineClient {
         return { ok: true, message: action.kind === 'cancel-run' ? `${name} is being cancelled.` : `The failed jobs of ${name} are running again.` }
       }
       case 'commit': {
-        // A question too: everything GitHub knows of a commit, for the full-window Tree (SPECS §6.6).
-        const state = this.get(action.repo)
-        const answer = await this.github.get<unknown>(`/repos/${action.repo}/commits/${action.sha}`)
-        const commit = restCommit(answer.data, state?.repo.url ?? `https://github.com/${action.repo}`)
-        return commit === null ? { ok: false, message: 'GitHub did not say what that commit is.' } : { ok: true, message: '', commit }
+        // Questions too (SPECS §3.10): a commit, whole — from the working clone when it has it, unpushed ones too, else from GitHub.
+        const local = await this.cloneWith(action.repo, action.sha)
+        if (local !== null) return { ok: true, message: '', commit: await local.store.show(local.folder, action.repo, action.sha, this.get(action.repo)?.repo.url ?? `https://github.com/${action.repo}`) }
+        return { ok: true, message: '', commit: (await this.githubCommit(action.repo, action.sha)).detail }
+      }
+      case 'diff': {
+        const local = await this.cloneWith(action.repo, action.sha)
+        if (local !== null) return { ok: true, message: '', diff: await local.store.diff(local.folder, action.repo, action.sha, action.path) }
+        const files = this.commitFiles.get(`${action.repo}@${action.sha}`) ?? (await this.githubCommit(action.repo, action.sha)).files
+        const file = files.find((each) => each.path === action.path)
+        if (file === undefined) return { ok: false, message: `${action.path} is not among the files GitHub lists for that commit.` }
+        // GitHub leaves a patch out for a binary file, a rename with nothing changed, and a diff past its limits.
+        const changes = file.additions + file.deletions
+        return { ok: true, message: '', diff: { path: file.path, from: file.from, status: file.status, patch: file.patch, binary: file.patch === null && changes === 0 && file.status !== 'renamed', tooLarge: file.patch === null && changes > 0, additions: file.additions, deletions: file.deletions } }
+      }
+      case 'blob': {
+        const local = await this.cloneWith(action.repo, action.ref)
+        if (local !== null) return { ok: true, message: '', blob: await local.store.blob(local.folder, action.repo, action.ref, action.path) }
+        const answer = await this.github.get<Record<string, unknown>>(`/repos/${action.repo}/contents/${action.path.split('/').map(encodeURIComponent).join('/')}?ref=${action.ref}`)
+        const data = typeof answer.data === 'object' && answer.data !== null && !Array.isArray(answer.data) ? answer.data : {}
+        if (data['type'] !== 'file') return { ok: false, message: `${action.path} is not a file at that commit.` }
+        const size = Number(data['size']) || 0
+        // Past a megabyte GitHub sends no content here; past ght's own limit it is not read.
+        const content = typeof data['content'] === 'string' && data['encoding'] === 'base64' && data['content'] !== '' ? data['content'].replace(/\s+/g, '') : null
+        if (content === null || size > MOST_BLOB) return { ok: true, message: '', blob: { path: action.path, ref: action.ref, text: null, binary: false, size, tooLarge: true, image: null } }
+        return { ok: true, message: '', blob: readBlob(action.path, action.ref, content, size, imageType(action.path)) }
       }
       case 'git':
         return this.git(action.repo, action.git)
@@ -1064,6 +1088,42 @@ export class GitHubEngine implements EngineClient {
       this.graphReading.delete(key)
       if (this.graphOwed.delete(key) && this.focused === key) void this.readGraph(key)
     }
+  }
+
+  // ---- a commit, read whole (SPECS §3.10) -----------------------------------------------
+
+  /** The working clone that has a commit, if one does: the commit is read there, unpushed ones too. */
+  private async cloneWith(key: string, sha: string): Promise<{ store: WorkingStore; folder: string } | null> {
+    const store = this.options.working
+    const folder = this.clonesFolder()
+    if (store === undefined || folder === null || this.workingReason() !== null) return null
+    return (await store.hasCommit(folder, key, sha).catch(() => false)) ? { store, folder } : null
+  }
+
+  /**
+   * A commit as GitHub lists it: three hundred files a page, page after page
+   * up to the three thousand GitHub lists at most, each with its patch where
+   * GitHub gives one. The pages are conditional, as every GET is, and the files
+   * are kept for the last commits read, for the diffs asked of them next.
+   */
+  private async githubCommit(key: string, sha: string): Promise<{ detail: CommitDetail; files: Array<CommitFile & { patch: string | null }> }> {
+    const url = this.get(key)?.repo.url ?? `https://github.com/${key}`
+    let next: string | null = `/repos/${key}/commits/${sha}`
+    let first: unknown = null
+    const files: Array<CommitFile & { patch: string | null }> = []
+    for (let page = 0; next !== null && page < 10; page += 1) {
+      const answer: { data: unknown; next: string | null } = await this.github.get<unknown>(next)
+      if (first === null) first = answer.data
+      files.push(...restCommitFiles(answer.data))
+      next = answer.next
+    }
+    const detail = restCommit(first, url)
+    if (detail === null) throw new Error('GitHub did not say what that commit is.')
+    const held = `${key}@${detail.sha}`
+    this.commitFiles.delete(held)
+    this.commitFiles.set(held, files)
+    for (const old of this.commitFiles.keys()) if (this.commitFiles.size > 24) this.commitFiles.delete(old)
+    return { detail: { ...detail, files: files.map(({ patch: _patch, ...file }) => file), more: next !== null }, files }
   }
 
   // ---- working clones (SPECS §3.9) --------------------------------------------------

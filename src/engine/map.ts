@@ -672,6 +672,25 @@ const FILE_STATES: CommitFile['status'][] = ['added', 'modified', 'removed', 're
  * when, its parents, and its files with what changed in each — GitHub lists
  * three hundred at most in one answer, and `more` says when there are more.
  */
+/** A commit's files as GitHub lists them, each with its patch where GitHub gives one. */
+export function restCommitFiles(value: unknown): Array<CommitFile & { patch: string | null }> {
+  return list(obj(value)['files'])
+    .map(obj)
+    .map((file) => {
+      const status = str(file['status']) as CommitFile['status']
+      const patch = file['patch']
+      return {
+        path: str(file['filename']),
+        from: str(file['previous_filename']) || null,
+        status: FILE_STATES.includes(status) ? status : 'changed',
+        additions: Number(file['additions']) || 0,
+        deletions: Number(file['deletions']) || 0,
+        patch: typeof patch === 'string' ? patch : null,
+      }
+    })
+    .filter((file) => file.path !== '')
+}
+
 export function restCommit(value: unknown, repoUrl: string): CommitDetail | null {
   const data = obj(value)
   const sha = str(data['sha'])
@@ -704,5 +723,7 @@ export function restCommit(value: unknown, repoUrl: string): CommitDetail | null
     additions: Number(stats['additions']) || 0,
     deletions: Number(stats['deletions']) || 0,
     url: `${repoUrl}/commit/${sha}`,
+    source: 'github',
+    base: list(data['parents']).map((parent) => str(obj(parent)['sha'])).find((parent) => /^[0-9a-f]{40,64}$/.test(parent)) ?? null,
   }
 }

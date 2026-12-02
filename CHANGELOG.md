@@ -34,7 +34,8 @@ protects is the configuration file and the address bar's `#view/owner/name`.
   nothing else; four columns on `1` `2` `3` `4` — **Triage** (what needs you) and **Health** (every
   repository on one line) on the left, Tree and Repository on the right; a top bar of filters per
   view, its refresh turning until the engine has asked again; the status bar; the command palette
-  (`⌘K`) and the keys (`?`).
+  (`⌘K`) and the keys (`?`). A narrow window folds the header — the tabs' keys, then the search,
+  then the tabs' words — before it runs past the edge.
 - **Live updates patched in place** (SPECS §6.5): a sync morphs what is on screen instead of
   replacing it, so an open dropdown, the tooltip under the pointer and a field being typed in
   survive the stream of changes a running workflow sends.
@@ -111,6 +112,14 @@ protects is the configuration file and the address bar's `#view/owner/name`.
   fetches, pulls (fast-forward only) and pushes once confirmed, **never forced**. git runs with none
   of your configuration and nothing interactive, the token to github.com alone; every operation is
   checked again by the engine. The desktop app's bridge has a seventh call, the folder dialog.
+- **A commit inspected** (SPECS §3.10, §6.7; Enter or a double click on a commit in the full-window
+  Tree, *browse the changes*, or a file's name at the side): every file the commit changed — read
+  from the working clone when it has the commit, unpushed ones too, else from every page GitHub
+  lists, up to 3,000 files — as a tree you can filter, and each file's diff: unified or side by
+  side, the words that changed marked, the code coloured as its language is (highlight.js, loaded
+  the first time), the lines between hunks shown twenty at a time or all, whitespace set aside on
+  request, long lines wrapped, an image shown before and after. `j` `k` move between files, `]`
+  `[` between hunks, `u` `s` `w` lay it out, Escape goes back to the history.
 - **The selection drawn by the rest stepping back** (SPECS §10): every other card at half its
   opacity, the selected one as it is, a folded metarepo standing for its selected member; a card
   brought into view lifts for a moment instead of glowing blue; Escape, and the board is whole again

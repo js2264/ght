@@ -4193,6 +4193,11 @@ a.repo-number:hover {
   .status-instant {
     display: none;
   }
+
+  /* The header folds before it runs past the window: the tabs' keys first (they still work). */
+  .view-tab-key {
+    display: none;
+  }
 }
 
 @media (max-width: 1100px) {
@@ -4200,15 +4205,21 @@ a.repo-number:hover {
     grid-template-columns: minmax(max-content, 1fr) auto;
   }
 
+  /* Then the search, which Ctrl+K still opens. */
   .action-bar,
   .status-build {
     display: none;
   }
 }
 
+@media (max-width: 960px) {
+  /* Then the tabs' words: each keeps its icon, and its name and key in its title. */
+  .view-tab-text {
+    display: none;
+  }
+}
+
 @media (max-width: 760px) {
-  .view-tab-text,
-  .view-tab-key,
   .head-group:nth-of-type(2) {
     display: none;
   }
@@ -5020,10 +5031,25 @@ a.tree-ref:hover {
 }
 
 .tree-file-path {
+  min-width: 0;
+  padding: 0;
   overflow: hidden;
+  border: 0;
+  background: none;
+  color: var(--cx-text);
   font-family: var(--cx-mono);
+  font-size: var(--cx-step--2);
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--cx-text) 35%, transparent);
   text-overflow: ellipsis;
   white-space: nowrap;
+  cursor: pointer;
+}
+
+.tree-file-path:hover {
+  color: var(--cx-accent);
+  text-decoration-color: currentColor;
 }
 
 /* What a file gained and lost, as two lengths: the numbers say which is which, never a colour. */
@@ -5345,6 +5371,617 @@ summary.clone-group-head {
   .tree-columns > :nth-child(4),
   .tree-author {
     display: none;
+  }
+}
+
+/* ---- a commit inspected: its files and their diffs (SPECS §6.7) -----------
+ * In the full window, in place of the history: the commit's head and tools,
+ * a tree of its files, and the chosen file's diff. A line put in and a line
+ * taken out are told apart by two of the plot series, the colours for telling
+ * lines apart — the series' green and its pink — and always by their sign and
+ * their numbers too: never by colour alone.
+ */
+
+.tree-window.is-inspecting .tree-history,
+.tree-window.is-inspecting .tree-side {
+  display: none;
+}
+
+.commit-view {
+  display: none;
+  grid-row: 1 / -1;
+  grid-column: 1 / -1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.tree-window.is-inspecting .commit-view {
+  display: flex;
+}
+
+.commit-head {
+  display: grid;
+  gap: 0.45rem;
+  padding: 0.6rem 0.9rem;
+  border-bottom: 1px solid var(--cx-border);
+  background: var(--cx-bg-raised);
+}
+
+.commit-head-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.7rem;
+  min-width: 0;
+}
+
+.commit-head-row .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  text-decoration: none;
+}
+
+.commit-title {
+  flex: 1 1 18rem;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  font-size: var(--cx-step-0);
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.commit-meta,
+.commit-source {
+  color: var(--cx-text-dim);
+  font-size: var(--cx-step--1);
+  white-space: nowrap;
+}
+
+.commit-source {
+  margin-left: auto;
+}
+
+.commit-stat {
+  color: var(--cx-text-dim);
+  font: 500 var(--cx-step--2) / 1 var(--cx-mono);
+  white-space: nowrap;
+}
+
+.commit-step {
+  display: inline-flex;
+  gap: 0.3rem;
+}
+
+.seg {
+  display: inline-flex;
+  overflow: hidden;
+  border: 1px solid var(--cx-border-strong);
+  border-radius: var(--cx-radius);
+}
+
+.seg-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.22rem 0.55rem;
+  border: 0;
+  background: var(--cx-bg-raised);
+  color: var(--cx-text-dim);
+  font-size: var(--cx-step--1);
+  cursor: pointer;
+}
+
+.seg .seg-button + .seg-button {
+  border-left: 1px solid var(--cx-border-strong);
+}
+
+.seg-button.is-alone {
+  border: 1px solid var(--cx-border-strong);
+  border-radius: var(--cx-radius);
+}
+
+.seg-button:hover {
+  color: var(--cx-text);
+}
+
+.seg-button[aria-pressed='true'] {
+  background: var(--cx-accent-soft);
+  color: var(--cx-accent);
+}
+
+.seg-button.is-alone[aria-pressed='true'] {
+  border-color: color-mix(in srgb, var(--cx-accent) 50%, transparent);
+}
+
+.commit-body {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: clamp(15rem, 22vw, 22rem) minmax(0, 1fr);
+  min-height: 0;
+}
+
+.commit-files {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-right: 1px solid var(--cx-border);
+  background: var(--cx-bg-sunken);
+}
+
+.commit-filter {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0.55rem 0.55rem 0.35rem;
+  padding: 0.25rem 0.5rem;
+  border: 1px solid var(--cx-border);
+  border-radius: var(--cx-radius);
+  background: var(--cx-bg);
+  color: var(--cx-text-faint);
+}
+
+.commit-filter:focus-within {
+  border-color: var(--cx-accent);
+}
+
+.commit-filter-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--cx-text);
+  font-size: var(--cx-step--1);
+}
+
+.commit-tree {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0 0.35rem 0.5rem;
+  overflow: auto;
+  outline: none;
+}
+
+/* The list's focus is drawn on the file chosen in it, not around the whole list. */
+.commit-tree:focus-visible .commit-file.is-selected {
+  outline: 2px solid var(--cx-accent);
+  outline-offset: -2px;
+}
+
+.commit-diff:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--cx-accent);
+}
+
+.commit-folder,
+.commit-file {
+  display: grid;
+  align-items: center;
+  gap: 0.35rem;
+  width: 100%;
+  min-height: 1.65rem;
+  padding: 0.1rem 0.45rem 0.1rem calc(0.45rem + var(--depth, 0) * 0.9rem);
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--cx-text);
+  font-size: var(--cx-step--1);
+  text-align: left;
+  cursor: pointer;
+}
+
+.commit-folder {
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  color: var(--cx-text-dim);
+}
+
+.commit-file {
+  grid-template-columns: 1.15rem minmax(0, 1fr) auto;
+}
+
+.commit-folder:hover,
+.commit-file:hover {
+  background: color-mix(in srgb, var(--cx-text) 5%, transparent);
+}
+
+.commit-file.is-selected {
+  background: var(--cx-accent-soft);
+  box-shadow: inset 2px 0 0 var(--cx-accent);
+}
+
+.commit-file-mark {
+  display: inline-grid;
+  place-items: center;
+  width: 1.15rem;
+  height: 1.15rem;
+  border: 1px solid var(--cx-border-strong);
+  border-radius: 3px;
+  color: var(--cx-text-dim);
+  font: 700 var(--cx-step--2) / 1 var(--cx-mono);
+}
+
+.commit-file.is-added .commit-file-mark {
+  border-color: color-mix(in srgb, var(--cx-series-3) 60%, transparent);
+  color: var(--cx-series-3);
+}
+
+.commit-file.is-removed .commit-file-mark {
+  border-color: color-mix(in srgb, var(--cx-series-2) 60%, transparent);
+  color: var(--cx-series-2);
+}
+
+.commit-file-name {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--cx-mono);
+  font-size: var(--cx-step--2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.commit-file.is-removed .commit-file-name {
+  color: var(--cx-text-dim);
+  text-decoration: line-through;
+}
+
+.commit-file-count {
+  color: var(--cx-text-faint);
+  font: var(--cx-step--2) / 1 var(--cx-mono);
+  white-space: nowrap;
+}
+
+.commit-tree-note {
+  margin: 0.5rem 0.45rem;
+  font-size: var(--cx-step--2);
+}
+
+.commit-diff {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  outline: none;
+  background: var(--cx-code-bg);
+}
+
+.diff-file-head {
+  position: sticky;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 0.7rem;
+  padding: 0.5rem 0.8rem;
+  border-bottom: 1px solid var(--cx-border);
+  background: var(--cx-bg-raised);
+}
+
+.diff-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.1rem 0.45rem;
+  border: 1px solid var(--cx-border-strong);
+  border-radius: 999px;
+  color: var(--cx-text-dim);
+  font-size: var(--cx-step--2);
+}
+
+.diff-path {
+  min-width: 0;
+  font: var(--cx-step--1) / 1.3 var(--cx-mono);
+  overflow-wrap: anywhere;
+}
+
+.diff-from {
+  color: var(--cx-text-faint);
+}
+
+.diff-counts {
+  color: var(--cx-text-dim);
+  font: 500 var(--cx-step--2) / 1 var(--cx-mono);
+}
+
+.diff-file-acts {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.3rem;
+  margin-left: auto;
+}
+
+.diff-file-acts .btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  text-decoration: none;
+}
+
+.commit-diff-note {
+  margin: 1rem;
+}
+
+.diff-scroll {
+  overflow-x: auto;
+}
+
+.commit-diff.is-wrap .diff-scroll {
+  overflow-x: visible;
+}
+
+.diff-table {
+  width: 100%;
+  min-width: max-content;
+  border-collapse: collapse;
+  color: var(--cx-code-fg);
+  font: var(--cx-step--1) / 1.55 var(--cx-mono);
+  /* Code as it is written: `===` three signs, not one drawn long. */
+  font-variant-ligatures: none;
+  tab-size: 4;
+}
+
+/* Side by side: a rule between before and after. */
+.diff-table.is-split .diff-line td:nth-child(3) {
+  border-left: 1px solid var(--cx-border);
+}
+
+.commit-diff.is-wrap .diff-table {
+  min-width: 0;
+  table-layout: fixed;
+}
+
+.diff-col-num {
+  width: 3.4rem;
+}
+
+.diff-col-sign {
+  width: 1.3rem;
+}
+
+.diff-num {
+  padding: 0 0.5rem;
+  color: var(--cx-text-faint);
+  font-size: var(--cx-step--2);
+  text-align: right;
+  vertical-align: top;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.diff-sign {
+  padding: 0 0.15rem;
+  color: var(--cx-text-dim);
+  text-align: center;
+  user-select: none;
+}
+
+.diff-code {
+  padding: 0 0.9rem 0 0.3rem;
+  vertical-align: top;
+  white-space: pre;
+}
+
+.commit-diff.is-wrap .diff-code {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.diff-line.is-add td,
+.diff-code.is-add,
+.diff-num.is-add {
+  background: color-mix(in srgb, var(--cx-series-3) 13%, transparent);
+}
+
+.diff-line.is-del td,
+.diff-code.is-del,
+.diff-num.is-del {
+  background: color-mix(in srgb, var(--cx-series-2) 12%, transparent);
+}
+
+.diff-line.is-add .diff-sign,
+.diff-code.is-add .diff-sign-inline {
+  color: var(--cx-series-3);
+  font-weight: 700;
+}
+
+.diff-line.is-del .diff-sign,
+.diff-code.is-del .diff-sign-inline {
+  color: var(--cx-series-2);
+  font-weight: 700;
+}
+
+.diff-sign-inline {
+  display: inline-block;
+  width: 1.1rem;
+  color: var(--cx-text-faint);
+  user-select: none;
+}
+
+.diff-word {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--cx-series-3) 34%, transparent);
+  color: inherit;
+}
+
+.diff-line.is-del .diff-word,
+.diff-code.is-del .diff-word {
+  background: color-mix(in srgb, var(--cx-series-2) 32%, transparent);
+}
+
+/* A side with no line in it: hatched, not coloured. */
+.diff-code.is-empty,
+.diff-num.is-empty {
+  background: repeating-linear-gradient(-45deg, transparent 0 4px, color-mix(in srgb, var(--cx-border) 55%, transparent) 4px 5px);
+}
+
+.diff-hunk td {
+  padding: 0.25rem 0.8rem;
+  border-top: 1px solid var(--cx-border);
+  border-bottom: 1px solid var(--cx-border);
+  background: var(--cx-bg-sunken);
+  color: var(--cx-text-dim);
+  font-size: var(--cx-step--2);
+}
+
+.diff-hunk-section {
+  margin-left: 0.8rem;
+  color: var(--cx-text);
+}
+
+.diff-gap td {
+  padding: 0.2rem 0.8rem;
+  background: var(--cx-bg-sunken);
+  color: var(--cx-text-dim);
+  font: var(--cx-step--2) / 1.4 var(--cx-sans);
+}
+
+.diff-gap td > * + * {
+  margin-left: 0.5rem;
+}
+
+.diff-gap .icon {
+  vertical-align: -2px;
+}
+
+.diff-gap-button {
+  padding: 0.05rem 0.45rem;
+  border: 1px solid var(--cx-border-strong);
+  border-radius: 4px;
+  background: var(--cx-bg-raised);
+  color: var(--cx-text-dim);
+  font: var(--cx-step--2) / 1.3 var(--cx-mono);
+  cursor: pointer;
+}
+
+.diff-gap-button:hover {
+  border-color: var(--cx-accent);
+  color: var(--cx-accent);
+}
+
+.diff-note td {
+  padding: 0.15rem 0.8rem;
+  color: var(--cx-text-faint);
+  font: italic var(--cx-step--2) / 1.4 var(--cx-sans);
+}
+
+.diff-images {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+  padding: 1rem;
+}
+
+.diff-image {
+  display: grid;
+  justify-items: center;
+  gap: 0.45rem;
+  margin: 0;
+  padding: 0.75rem;
+  border: 1px solid var(--cx-border);
+  border-radius: 8px;
+  background: repeating-conic-gradient(var(--cx-bg-sunken) 0 25%, var(--cx-bg-raised) 0 50%) 0 0 / 16px 16px;
+}
+
+.diff-image img {
+  max-width: 100%;
+  max-height: 50vh;
+}
+
+.diff-image figcaption {
+  color: var(--cx-text-dim);
+  font-size: var(--cx-step--2);
+}
+
+.diff-image.is-none {
+  place-items: center;
+  min-height: 6rem;
+}
+
+/* The code's colours: highlight.js's classes, chromokit's tokens for code. */
+.diff-text .hljs-comment,
+.diff-text .hljs-quote {
+  color: var(--cx-hl-comment);
+  font-style: italic;
+}
+
+.diff-text .hljs-keyword,
+.diff-text .hljs-selector-tag,
+.diff-text .hljs-built_in {
+  color: var(--cx-hl-keyword);
+}
+
+.diff-text .hljs-string,
+.diff-text .hljs-regexp,
+.diff-text .hljs-char {
+  color: var(--cx-hl-string);
+}
+
+.diff-text .hljs-title,
+.diff-text .hljs-function {
+  color: var(--cx-hl-function);
+}
+
+.diff-text .hljs-literal,
+.diff-text .hljs-symbol {
+  color: var(--cx-hl-constant);
+}
+
+.diff-text .hljs-number {
+  color: var(--cx-hl-number);
+}
+
+.diff-text .hljs-variable,
+.diff-text .hljs-params,
+.diff-text .hljs-attr,
+.diff-text .hljs-property,
+.diff-text .hljs-template-variable {
+  color: var(--cx-hl-variable);
+}
+
+.diff-text .hljs-operator {
+  color: var(--cx-hl-operator);
+}
+
+.diff-text .hljs-punctuation {
+  color: var(--cx-hl-punctuation);
+}
+
+.diff-text .hljs-meta,
+.diff-text .hljs-section,
+.diff-text .hljs-type,
+.diff-text .hljs-tag,
+.diff-text .hljs-name,
+.diff-text .hljs-selector-class,
+.diff-text .hljs-selector-id {
+  color: var(--cx-hl-special);
+}
+
+.diff-text .hljs-emphasis {
+  font-style: italic;
+}
+
+.diff-text .hljs-strong {
+  font-weight: 700;
+}
+
+@media (max-width: 960px) {
+  .commit-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .commit-files {
+    max-height: 32vh;
+    border-right: 0;
+    border-bottom: 1px solid var(--cx-border);
+  }
+
+  .commit-source {
+    margin-left: 0;
   }
 }
 

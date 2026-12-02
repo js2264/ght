@@ -312,6 +312,58 @@ const STEPS = [
       await page.waitForSelector('.tree-window:not([hidden]) .tree-row')
     },
   },
+  // A commit inspected (SPECS §6.7): every file it changed, and each one's diff.
+  {
+    name: 'tree-inspect',
+    hash: 'commits/js2264/chromosomix',
+    async act(page) {
+      await page.keyboard.press('g')
+      await page.waitForSelector('.tree-window:not([hidden]) .tree-row')
+      // A double click on the row, off its subject, which is a link to GitHub.
+      await page.locator('.tree-row', { hasText: 'Analysis: insulation boundaries' }).first().locator('.tree-author').dblclick()
+      await page.waitForSelector('.diff-table .hljs-keyword')
+    },
+  },
+  {
+    name: 'tree-inspect-split',
+    hash: 'commits/js2264/chromosomix',
+    async act(page) {
+      await page.keyboard.press('g')
+      await page.waitForSelector('.tree-window:not([hidden]) .tree-row')
+      await page.locator('.tree-row', { hasText: 'Pairs QC: the four orientations' }).first().locator('.tree-when').click()
+      await page.keyboard.press('Enter')
+      await page.waitForSelector('.diff-table .hljs-keyword')
+      await page.keyboard.press('s')
+      // The lines between the first two hunks, twenty of them shown.
+      await page.locator('.diff-gap-button', { hasText: '↓' }).first().click()
+      await page.waitForFunction(() => document.querySelectorAll('.diff-gap').length > 0 && document.querySelector('.diff-gap .graph-spin') === null)
+      await page.mouse.move(700, 880)
+    },
+  },
+  {
+    name: 'tree-inspect-image',
+    hash: 'commits/js2264/chromosomix',
+    async act(page) {
+      await page.keyboard.press('g')
+      await page.waitForSelector('.tree-window:not([hidden]) .tree-row')
+      await page.locator('.tree-row', { hasText: 'Deck: equal cells whatever' }).first().locator('.tree-when').click()
+      await page.keyboard.press('Enter')
+      await page.locator('.commit-file[data-file="docs/images/deck.png"]').click()
+      await page.waitForSelector('.diff-image img')
+    },
+  },
+  {
+    name: 'tree-inspect-narrow',
+    hash: 'commits/js2264/chromosomix',
+    viewport: { width: 900, height: 760 },
+    async act(page) {
+      await page.keyboard.press('g')
+      await page.waitForSelector('.tree-window:not([hidden]) .tree-row')
+      await page.locator('.tree-row', { hasText: 'Analysis: insulation boundaries' }).first().locator('.tree-when').click()
+      await page.keyboard.press('Enter')
+      await page.waitForSelector('.diff-table .hljs-keyword')
+    },
+  },
   {
     name: 'settings-clones',
     hash: 'commits',

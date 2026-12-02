@@ -549,21 +549,15 @@ export class App {
     const typing = isTypingTarget(event.target)
     const chord = event.metaKey || event.ctrlKey
     if (typing && !chord) return
-    // The full-window Tree has the keys it moves along its commits with, and Escape closes it first.
+    // The full-window Tree takes the keys it moves along its commits and its files with, and Escape closes it first.
     if (this.tree.isOpen && !chord) {
+      if (this.tree.takeKey(event)) {
+        event.preventDefault()
+        return
+      }
       if (event.key === 'Escape') {
         event.preventDefault()
         this.closeTree()
-        return
-      }
-      if (matchesKeys(event, KEYS.next) || matchesKeys(event, KEYS.previous)) {
-        event.preventDefault()
-        this.tree.move(matchesKeys(event, KEYS.next) ? 1 : -1)
-        return
-      }
-      if (matchesKeys(event, KEYS.find)) {
-        event.preventDefault()
-        this.tree.focusFilter()
         return
       }
     }
