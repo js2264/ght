@@ -15,7 +15,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { BrowserWindow, Menu, app, ipcMain, protocol, shell, type MenuItemConstructorOptions } from 'electron'
-import type { Change, ConfigPatch } from '../src/model'
+import type { Action, Change, ConfigPatch } from '../src/model'
 import { Supervisor } from '../node/start'
 import { CHANNELS } from './contract'
 import { APP_INDEX, APP_ORIGIN, APP_SCHEME, CSP, contentType, resolveInside } from './protocol'
@@ -112,6 +112,7 @@ if (!app.requestSingleInstanceLock()) {
   ipcMain.on(CHANNELS.refresh, (_event, key: unknown) => engine.refresh(typeof key === 'string' ? key : undefined))
   ipcMain.on(CHANNELS.focus, (_event, key: unknown) => engine.focus(typeof key === 'string' ? key : null))
   ipcMain.on(CHANNELS.configure, (_event, patch: unknown) => engine.configure(typeof patch === 'object' && patch !== null ? (patch as ConfigPatch) : {}))
+  ipcMain.handle(CHANNELS.act, (_event, action: unknown) => engine.act(action as Action))
 
   void app.whenReady().then(async () => {
     protocol.handle(APP_SCHEME, handleAppRequest)

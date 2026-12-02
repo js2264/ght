@@ -20,13 +20,15 @@
  * right; the view rebuilds one card.
  */
 
-import type { Budget, Change, ConfigPatch, EngineStatus, Graph, GraphBranch, HookRepo, Hooks, Layout, PackageInfo, Person, Pull, Queues, Repo, RepoState, Snapshot } from '../model'
+import type { Action, ActionResult, Budget, Change, ConfigPatch, EngineStatus, Graph, GraphBranch, HookRepo, Hooks, Layout, PackageInfo, Person, Pull, Queues, Repo, RepoState, Snapshot } from '../model'
 import { REPO_KEY, activityOf, emptyState, repoKey } from '../model'
 import { isOnBoard, normalizeLayout } from '../layout'
 import { NO_HOOKS, applyChange, emptySnapshot, type EngineClient } from './client'
 import { GitHub, GitHubError, type Resource } from './github'
 import type { HistoryStore } from './history'
 import { MAX_HOOKS, hookNews, type Forwarder } from './hooks'
+import { checkAction } from './actions'
+import { WORKFLOW_FILE_QUERY, dispatchInputs } from './workflows'
 import { INFO_QUERY, PULLS_QUERY, REFS_QUERY, UNRELEASED_QUERY, graphBranches, graphInfo, graphPulls, graphUnreleased, restIssues, restJobs, restNotices, restPerson, restReleases, restRepo, restRuns, restWorkflows, searchPull } from './map'
 import { Registries } from './registries'
 import { drawsRef, judgeBranches, maskSignature } from '../branches'
@@ -237,6 +239,92 @@ export class GitHubEngine implements EngineClient {
     if (key !== null) for (const part of ['runs', 'jobs'] as Part[]) this.last.set(id(key, part), 0)
     this.setStatus({})
     if (moved) this.followGraph(true)
+  }
+
+  // ---- the actions (SPECS §3.8) -----------------------------------------------
+
+  /**
+   * Do what the page asked, once it was confirmed there: checked here first
+   * (src/engine/actions.ts), whatever the page checked; then one request to
+   * GitHub; then the parts it moved are polled at once. What the cards say
+   * comes from GitHub, as ever, never from the action.
+   */
+  async act(value: unknown): Promise<ActionResult> {
+    const action = checkAction(value, (key) => this.get(key) !== undefined)
+    if (typeof action === 'string') return { ok: false, message: action }
+    try {
+      return await this.perform(action)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      this.options.log?.(`${action.kind}: ${message}`)
+      return { ok: false, message: `GitHub said no: ${message}` }
+    }
+  }
+
+  private async perform(action: Action): Promise<ActionResult> {
+    // A part polled now, or once GitHub has had a moment to act.
+    const poll = (key: string, part: Part, after = 0): void => {
+      if (after === 0) this.last.set(id(key, part), 0)
+      else setTimeout(() => this.last.set(id(key, part), 0), after)
+    }
+    switch (action.kind) {
+      case 'rerun-failed':
+      case 'cancel-run': {
+        const run = this.get(action.repo)?.runs.find((each) => each.id === action.run)
+        const name = run === undefined ? `Run ${action.run}` : `${run.name} #${run.number}`
+        await this.github.write('POST', `/repos/${action.repo}/actions/runs/${action.run}/${action.kind === 'cancel-run' ? 'cancel' : 'rerun-failed-jobs'}`)
+        poll(action.repo, 'runs')
+        poll(action.repo, 'runs', 4000)
+        return { ok: true, message: action.kind === 'cancel-run' ? `${name} is being cancelled.` : `The failed jobs of ${name} are running again.` }
+      }
+      case 'workflow-inputs': {
+        const flow = this.get(action.repo)?.workflows.find((each) => each.id === action.workflow)
+        if (flow === undefined) return { ok: false, message: 'ght does not know that workflow.' }
+        const [owner, name] = action.repo.split('/')
+        const data = (await this.github.graphql<{ repository?: { object?: { text?: unknown } | null } | null }>(WORKFLOW_FILE_QUERY, { owner, name, expression: `HEAD:${flow.path}` })) ?? {}
+        const text = data.repository?.object?.text
+        if (typeof text !== 'string') return { ok: false, message: `${flow.path} could not be read on the default branch.` }
+        const inputs = dispatchInputs(text)
+        return inputs === null ? { ok: false, message: `${flow.name} cannot be started by hand: its file has no workflow_dispatch.` } : { ok: true, message: '', inputs }
+      }
+      case 'dispatch': {
+        const flow = this.get(action.repo)?.workflows.find((each) => each.id === action.workflow)
+        await this.github.write('POST', `/repos/${action.repo}/actions/workflows/${action.workflow}/dispatches`, { ref: action.ref, inputs: action.inputs })
+        // The run is made a moment after GitHub answers.
+        poll(action.repo, 'runs', 3000)
+        poll(action.repo, 'runs', 10_000)
+        return { ok: true, message: `${flow?.name ?? 'The workflow'} is starting on ${action.ref}.` }
+      }
+      case 'mark-read': {
+        await this.github.write('PATCH', `/notifications/threads/${action.thread}`)
+        const inbox = this.state.inbox
+        this.publish({ type: 'inbox', inbox: { ...inbox, notices: inbox.notices.filter((notice) => notice.id !== action.thread) } })
+        return { ok: true, message: 'Marked read.' }
+      }
+      case 'mark-all-read': {
+        await this.github.write('PUT', '/notifications', { last_read_at: new Date().toISOString(), read: true })
+        this.publish({ type: 'inbox', inbox: { ...this.state.inbox, notices: [], more: false } })
+        setTimeout(() => {
+          this.inboxAt = 0
+        }, 5000)
+        return { ok: true, message: 'Every notification is marked read.' }
+      }
+      case 'approve': {
+        await this.github.write('POST', `/repos/${action.repo}/pulls/${action.pull}/reviews`, action.body.trim() === '' ? { event: 'APPROVE' } : { event: 'APPROVE', body: action.body })
+        this.stale.pulls.add(action.repo)
+        poll(action.repo, 'pulls')
+        return { ok: true, message: `#${action.pull} is approved.` }
+      }
+      case 'merge': {
+        await this.github.write('PUT', `/repos/${action.repo}/pulls/${action.pull}/merge`, { merge_method: action.method })
+        this.stale.pulls.add(action.repo)
+        this.stale.branches.add(action.repo)
+        poll(action.repo, 'pulls')
+        poll(action.repo, 'branches')
+        poll(action.repo, 'runs', 3000)
+        return { ok: true, message: `#${action.pull} is merged${action.method === 'squash' ? ', squashed' : action.method === 'rebase' ? ', rebased' : ''}.` }
+      }
+    }
   }
 
   // ---- publishing -----------------------------------------------------------

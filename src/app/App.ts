@@ -31,6 +31,8 @@ import { openPalette, openShortcuts, type PaletteItem } from '../ui/Palette'
 import { openSettings } from '../ui/Settings'
 import { LEFT_1, LEFT_2, RIGHT_3, RIGHT_4, SidePanel } from '../ui/SidePanel'
 import { StatusBar } from '../ui/StatusBar'
+import { confirmApprove, confirmCancel, confirmMarkAllRead, confirmMerge, confirmRerun, openDispatch, type Actor } from '../ui/confirm'
+import { toast } from '../ui/toast'
 import { ThemeToggle } from '../ui/ThemeToggle'
 import { versionPicker } from '../ui/VersionPicker'
 import { REPO_URL, TARGET, buildLine } from '../version'
@@ -201,6 +203,13 @@ export class App {
       queueMicrotask(() => this.board.select(key, true))
     }
     window.addEventListener('keydown', (event) => this.onKey(event))
+    // Every action's button, wherever it is drawn: a card, a column, the inbox (SPECS §3.8).
+    this.el.addEventListener('click', (event) => {
+      const node = (event.target as HTMLElement).closest<HTMLElement>('[data-act]')
+      if (node === null) return
+      event.preventDefault()
+      this.onAct(node)
+    })
     window.addEventListener('hashchange', () => {
       const next = readHash()
       this.setView(next.view)
@@ -276,6 +285,53 @@ export class App {
     }
     if (this.columns.left1.isOpen) this.columns.left1.setContent(...triageColumn(snapshot))
     if (this.columns.left2.isOpen) this.columns.left2.setContent(...healthColumn(snapshot, this.healthSort))
+  }
+
+  /** An action's button: its confirmation opens, and the engine is asked only from there. */
+  private onAct(node: HTMLElement): void {
+    const data = node.dataset
+    const actor: Actor = { act: (action) => this.engine.act(action), say: (result) => toast(result) }
+    const state = data['repo'] === undefined ? undefined : this.snapshot.repos.find((each) => each.repo.key === data['repo'])
+    const number = (name: string): number => Number(data[name] ?? NaN)
+    switch (data['act']) {
+      case 'cancel-run':
+      case 'rerun-failed': {
+        const run = state?.runs.find((each) => each.id === number('run'))
+        if (state === undefined || run === undefined) return
+        if (data['act'] === 'cancel-run') confirmCancel(state, run, actor)
+        else confirmRerun(state, run, actor)
+        return
+      }
+      case 'dispatch': {
+        const flow = state?.workflows.find((each) => each.id === number('workflow'))
+        if (state !== undefined && flow !== undefined) openDispatch(state, flow, actor)
+        return
+      }
+      case 'approve':
+      case 'merge': {
+        const pull = state?.pulls.find((each) => each.number === number('pull'))
+        if (state === undefined || pull === undefined) return
+        if (data['act'] === 'approve') confirmApprove(state, pull, actor)
+        else confirmMerge(state, pull, actor)
+        return
+      }
+      case 'mark-read': {
+        // Confirmed on the button itself: a first click arms it, a second marks.
+        if (!node.classList.contains('is-armed')) {
+          node.classList.add('is-armed')
+          setTimeout(() => node.classList.remove('is-armed'), 3000)
+          return
+        }
+        node.classList.remove('is-armed')
+        void actor.act({ kind: 'mark-read', thread: data['thread'] ?? '' }).then((result) => {
+          if (!result.ok) toast(result)
+        })
+        return
+      }
+      case 'mark-all-read':
+        confirmMarkAllRead(this.snapshot.inbox.notices.length, actor)
+        return
+    }
   }
 
   /** A branch chip of the Tree column, or one of its bar's actions: the layout changed, and kept. */

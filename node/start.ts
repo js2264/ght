@@ -8,7 +8,7 @@
  * has to be restarted.
  */
 
-import type { Change, ConfigPatch, Snapshot } from '../src/model'
+import type { Action, ActionResult, Change, ConfigPatch, Snapshot } from '../src/model'
 import { emptySnapshot, type EngineClient } from '../src/engine/client'
 import { GitHubEngine, type Config } from '../src/engine/sync'
 import { join } from 'node:path'
@@ -106,5 +106,9 @@ export class Supervisor implements EngineClient {
 
   configure(patch: ConfigPatch): void {
     this.inner?.configure(patch)
+  }
+
+  act(action: Action): Promise<ActionResult> {
+    return this.inner === null ? Promise.resolve({ ok: false, message: 'ght is not signed in to GitHub: run gh auth login, then refresh.' }) : this.inner.act(action)
   }
 }

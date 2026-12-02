@@ -35,11 +35,11 @@ a time — a repository's state replaced whole, a repository dropped, the queues
 arrangement, the history, the inbox — and the page applies them to its copy
 (`src/engine/client.ts`). The views cannot tell where the data came from.
 
-The page sends back three things: a refresh, the selection (§3.3), and a change to the
-configuration (§3.4) — the arrangement, the owners, the repositories included and left out, how
-many have their webhooks forwarded — which
-the engine checks as it checks the file, keeps, and sends to every page as a change. The page draws
-its own arrangement at once, without waiting for the answer.
+The page sends back four things: a refresh, the selection (§3.3), a change to the configuration
+(§3.4) — the arrangement, the owners, the repositories included and left out, how many have their
+webhooks forwarded — which the engine checks as it checks the file, keeps, and sends to every page
+as a change; and an action (§3.8), which the engine checks, does, and answers with what happened.
+The page draws its own arrangement at once, without waiting for the answer.
 
 ### 2.1 GitHub, through gh
 
@@ -272,6 +272,30 @@ to ght (`node/hooks.ts`).
   A payload for another repository than the forward's is not believed.
 - **Where it cannot be done** — no `gh`, no extension — the status bar says so and how to fix it,
   and a refresh asks again.
+
+### 3.8 The actions
+
+What a maintainer does from a card, done by the engine through the same token
+(`src/engine/sync.ts` `act`), each **confirmed** on the page first in a dialog that says what will
+happen and has the one button that does it (`src/ui/confirm.ts`):
+
+| action | where | the request |
+| --- | --- | --- |
+| re-run the failed jobs | a workflow whose latest run failed, a failed run on another branch | `POST …/actions/runs/{id}/rerun-failed-jobs` |
+| cancel a run | a run going now | `POST …/actions/runs/{id}/cancel` |
+| start a workflow by hand | every workflow; its file is read first (one GraphQL query), and one without `workflow_dispatch` says it cannot be | `POST …/actions/workflows/{id}/dispatches`, on the branch picked, with the inputs its file declares — a box, a switch or a choice each, the required ones asked for |
+| approve | an open pull request, not a draft | `POST …/pulls/{n}/reviews` (`APPROVE`, a comment if one was written) |
+| merge | an open pull request, not a draft, not in conflict; the dialog offers the methods the repository allows (squash first where it may) and says when its checks failed, are running, or nobody approved it | `PUT …/pulls/{n}/merge` |
+| mark read | a notification in the inbox: a second click on its mark confirms; *mark all read* has its dialog | `PATCH /notifications/threads/{id}`, `PUT /notifications` |
+
+A row's actions are small buttons over its right edge, shown while the row is under the pointer
+or has the keyboard; a pull request in the queues, which ght does not track, is acted on on GitHub.
+**Checked again by the engine** (`src/engine/actions.ts`), whatever the page checked: a repository
+ght tracks, numbers that are numbers, a ref that is a ref, at most ten inputs of strings. Then one
+request, and the parts it moved are polled at once — what the cards say still comes from GitHub,
+never from the action. The answer is said in a notice for a few seconds; a refusal stays in its
+dialog, in GitHub's words, until it is read. The demo does what GitHub would have done to its
+board, and says it is a sample.
 
 ## 4. Repositories
 
@@ -549,16 +573,17 @@ renderer, the server's page.
 
 Electron, pinned exactly (the same version as chromosomix's). The engine runs in the main process;
 the window is sandboxed and isolated, served from its own `app://ght/` scheme with a
-Content-Security-Policy, and given five calls over IPC: the snapshot, the changes, a refresh, the
-selection, a change to the configuration. A link opens in the system browser. Built for macOS as a `.dmg` and a `.zip`, Apple silicon
+Content-Security-Policy, and given six calls over IPC: the snapshot, the changes, a refresh, the
+selection, a change to the configuration, an action (answered with what happened). A link opens in the system browser. Built for macOS as a `.dmg` and a `.zip`, Apple silicon
 and Intel, signed ad hoc: the first launch is a right-click and Open.
 
 ### 9.2 `ght serve`
 
 The same engine behind an HTTP server on 127.0.0.1, for a browser tab: `/api/snapshot`,
 `/api/events` (server-sent events, opening with a whole snapshot), `/api/refresh`, `/api/focus`,
-`/api/configure`. It answers only its own `Host`, a POST must be JSON (and, to configure, an object
-of at most 512 KB), and no response carries a CORS header. Serving
+`/api/configure`, `/api/act` (answered with what happened). It answers only its own `Host`, a POST
+must be JSON (and, to configure, an object of at most 512 KB), and no response carries a CORS
+header. Serving
 other machines needs a login in front of it, and is not done.
 
 ## 10. Look
@@ -570,7 +595,8 @@ dotted board; a metarepo as a tray across it, or, folded, a card with the others
 **The selection** stands as it is while every other card steps back to half its opacity (most of
 the way forward under the pointer); a repository folded into a metarepo has that metarepo's card
 stand for it; none selected, and nothing steps back and nothing keeps a mark. **Each colour means one thing**: `--cx-state-*` what a job is doing (with the ring's
-shape and its word, never colour alone), `--cx-ok` / `--cx-warn` / `--cx-danger` an outcome
+shape and its word, never colour alone) — running is ght's own gold-brown, #936921, set over
+chromokit's violet and lifted to #b39664 in the dark so that it reads there — `--cx-ok` / `--cx-warn` / `--cx-danger` an outcome
 (approved, changes requested, conflicts), `--cx-accent` what can be acted on,
 the plot series to tell people apart in a monogram. Light and dark, by the system or by choice.
 
@@ -587,9 +613,13 @@ One pull request per step, in this order:
 3. Done: column 3 as the full commit graph, from a history-only clone the engine keeps (§3.6);
    column 4 with everything GitHub, PyPI, Bioconductor and bioconda say (§3.5); Triage told of
    failing Bioconductor builds and of releases not yet published.
-4. **This one**: the status bar's inbox (your notifications, §6.3) and activity feed; webhook
-   forwarding (`gh webhook forward`, §3.7) for instant updates where you administer the
-   repository.
-5. The Issues and Releases views (their keys decided then: `r` is already refresh), and the
-   actions: re-run failed jobs, cancel a run, start a manual workflow, mark notifications read,
-   approve and merge — each confirmed.
+4. Done: the status bar's inbox (your notifications, §6.3) and activity feed; webhook forwarding
+   (`gh webhook forward`, §3.7) for instant updates where you administer the repository.
+5. **This one**: the Issues and Releases views (§5.6, §5.7, on `r` and `t`), and the actions —
+   re-run failed jobs, cancel a run, start a manual workflow, mark notifications read, approve and
+   merge — each confirmed (§3.8).
+6. The full-window Tree: the history across the whole window, a row per commit with everything
+   known of it, a bar of controls and a right-click menu, short SHAs copied on a click; and working
+   clones in a folder you choose, where it switches, makes and deletes branches, cherry-picks,
+   reverts and merges (a conflict shown, aborted or continued), tags, resets and stashes, stages and
+   commits, fetches and pulls, and pushes once confirmed — never forced; each clone deletable whole.

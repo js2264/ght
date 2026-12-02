@@ -18,6 +18,7 @@ import { STATE_WORDS } from '../engine/states'
 import { el, link, type Child } from './dom'
 import { icon, type IconName } from './icons'
 import { ring } from './marks'
+import { actButton } from './board/cards'
 import { REGISTRY_NAMES } from './repository'
 import { timeAgo } from './time'
 
@@ -89,6 +90,7 @@ export function noticeRow(notice: Notice, tracked: Set<string>): HTMLElement {
       ),
     ),
     timeAgo(notice.updatedAt, 'sheet-time'),
+    el('span', { class: 'row-acts' }, actButton('mark-read', 'check', 'Mark read (click twice)', { thread: notice.id })),
   )
 }
 
@@ -100,7 +102,12 @@ export function inboxSheet(snapshot: Snapshot, tracked: Set<string>): Child[] {
   const lead = !inbox.loaded ? 'reading…' : notices.length === 0 ? 'nothing unread' : `${notices.length}${inbox.more ? '+' : ''} unread${reviews > 0 ? `, ${reviews} asking for your review` : ''}`
   const demo = snapshot.status.source === 'demo'
   return [
-    head('Inbox', lead, link('https://github.com/notifications', { class: 'sheet-out', text: 'on GitHub', title: 'Your inbox on GitHub' })),
+    head(
+      'Inbox',
+      lead,
+      notices.length === 0 ? null : el('button', { class: 'btn sheet-all', type: 'button', title: 'Mark every notification read…', dataset: { act: 'mark-all-read' } }, icon('check-check', { size: 13 }), 'mark all read'),
+      link('https://github.com/notifications', { class: 'sheet-out', text: 'on GitHub', title: 'Your inbox on GitHub' }),
+    ),
     inbox.problem === null ? null : el('p', { class: 'sheet-note is-problem', text: inbox.problem }),
     demo ? el('p', { class: 'sheet-note', text: 'Sample notifications, made up on the demo’s repositories.' }) : null,
     !inbox.loaded

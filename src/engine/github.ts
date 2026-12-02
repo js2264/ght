@@ -179,8 +179,15 @@ export class GitHub {
       headers: this.headers({ 'content-type': 'application/json' }),
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     })
-    if (!response.ok) throw new GitHubError(`${response.status} ${await reason(response)} (${method} ${path})`, response.status)
-    return response.status === 204 ? null : ((await response.json()) as T)
+    if (!response.ok) throw new GitHubError(`${await reason(response)} (${response.status})`, response.status)
+    // 204 and 205 have no body, and a 202 may have none worth reading.
+    const text = await response.text()
+    if (text.trim() === '') return null
+    try {
+      return JSON.parse(text) as T
+    } catch {
+      return null
+    }
   }
 }
 

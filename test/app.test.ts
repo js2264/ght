@@ -219,6 +219,89 @@ describe('the window', () => {
     drag('dragend', document.querySelector('.board') as Element)
   })
 
+  it('merges a pull request only once its confirmation is pressed, the methods its repository allows offered', async () => {
+    const { engine } = mount()
+    press('w', 'KeyW')
+    await frame()
+    const state = engine.snapshot().repos.find((each) => each.pulls.some((pull) => !pull.draft && pull.mergeable !== false && !pull.author.bot))!
+    const pull = state.pulls.find((each) => !each.draft && each.mergeable !== false && !each.author.bot)!
+    const button = document.querySelector<HTMLButtonElement>(`[data-act="merge"][data-repo="${state.repo.key}"][data-pull="${pull.number}"]`)
+    expect(button).not.toBeNull()
+    button?.click()
+    await frame()
+    const dialog = document.querySelector('.modal-confirm')
+    expect(dialog?.querySelector('.modal-title')?.textContent).toBe(`Merge #${pull.number}?`)
+    const methods = [...(dialog?.querySelectorAll<HTMLInputElement>('input[name="merge-method"]') ?? [])].map((radio) => radio.value)
+    expect(methods).toEqual(state.info?.mergeMethods)
+    // Nothing happened yet: the pull request is still open.
+    expect(engine.snapshot().repos.find((each) => each.repo.key === state.repo.key)?.pulls.some((each) => each.number === pull.number)).toBe(true)
+    ;[...(dialog?.querySelectorAll<HTMLButtonElement>('.settings-actions .btn') ?? [])].find((each) => each.textContent === 'merge')?.click()
+    await frame()
+    await frame()
+    const after = engine.snapshot().repos.find((each) => each.repo.key === state.repo.key)!
+    expect(after.pulls.some((each) => each.number === pull.number)).toBe(false)
+    expect(after.closed[0]).toMatchObject({ number: pull.number, state: 'merged' })
+    expect(document.querySelector('.modal-confirm')).toBeNull()
+    expect(document.querySelector('.toast.is-done .toast-text')?.textContent).toMatch(new RegExp(`#${pull.number} is merged`))
+    document.querySelectorAll('.toasts').forEach((node) => node.remove())
+  })
+
+  it('starts a manual workflow with the inputs its file asks for, and says why one cannot be started', async () => {
+    const { engine } = mount()
+    press('e', 'KeyE')
+    await frame()
+    const state = engine.snapshot().repos.find((each) => each.workflows.some((flow) => /release/i.test(flow.name)))!
+    const flow = state.workflows.find((each) => /release/i.test(each.name))!
+    document.querySelector<HTMLButtonElement>(`[data-act="dispatch"][data-repo="${state.repo.key}"][data-workflow="${flow.id}"]`)?.click()
+    await frame()
+    await frame()
+    const dialog = document.querySelector('.modal-confirm')
+    expect(dialog?.querySelector('input[aria-label="version"]')).not.toBeNull()
+    const run = [...(dialog?.querySelectorAll<HTMLButtonElement>('.settings-actions .btn') ?? [])].find((each) => each.textContent === 'run workflow')
+    run?.click()
+    await frame()
+    // The version is required: nothing is started without it.
+    expect(dialog?.querySelector('.confirm-note')?.textContent).toBe('version is required.')
+    const version = dialog?.querySelector<HTMLInputElement>('input[aria-label="version"]')
+    if (version !== null && version !== undefined) version.value = '1.5.0'
+    run?.click()
+    await frame()
+    await frame()
+    const runs = engine.snapshot().repos.find((each) => each.repo.key === state.repo.key)!.runs
+    expect(runs[0]).toMatchObject({ workflowId: flow.id, event: 'workflow_dispatch', state: 'queued', branch: state.repo.defaultBranch })
+    document.querySelectorAll('.modal-backdrop, .toasts').forEach((node) => node.remove())
+    // A workflow without workflow_dispatch: the dialog says so, and offers nothing to press.
+    const checks = engine.snapshot().repos.flatMap((each) => each.workflows.map((one) => ({ repo: each.repo.key, one }))).find(({ one }) => /test|ci/i.test(one.name))!
+    document.querySelector<HTMLButtonElement>(`[data-act="dispatch"][data-repo="${checks.repo}"][data-workflow="${checks.one.id}"]`)?.click()
+    await frame()
+    await frame()
+    expect(document.querySelector('.modal-confirm .confirm-note.is-problem')?.textContent).toMatch(/cannot be started by hand/)
+    expect([...document.querySelectorAll<HTMLButtonElement>('.modal-confirm .settings-actions .btn')].find((each) => each.textContent === 'run workflow')?.hasAttribute('disabled')).toBe(true)
+  })
+
+  it('marks a notification read on a second click of its mark, and all of them after a confirmation', async () => {
+    const { engine } = mount()
+    press('n')
+    await frame()
+    const first = engine.snapshot().inbox.notices[0]!
+    const mark = (): HTMLButtonElement | null => document.querySelector<HTMLButtonElement>(`[data-act="mark-read"][data-thread="${first.id}"]`)
+    mark()?.click()
+    await frame()
+    expect(mark()?.classList.contains('is-armed')).toBe(true)
+    expect(engine.snapshot().inbox.notices.some((notice) => notice.id === first.id)).toBe(true)
+    mark()?.click()
+    await frame()
+    await frame()
+    expect(engine.snapshot().inbox.notices.some((notice) => notice.id === first.id)).toBe(false)
+    document.querySelector<HTMLButtonElement>('[data-act="mark-all-read"]')?.click()
+    await frame()
+    ;[...document.querySelectorAll<HTMLButtonElement>('.modal-confirm .settings-actions .btn')].find((each) => each.textContent === 'mark all read')?.click()
+    await frame()
+    await frame()
+    expect(engine.snapshot().inbox.notices).toEqual([])
+    document.querySelectorAll('.toasts').forEach((node) => node.remove())
+  })
+
   it('names every branch with a link to the repository at that branch', () => {
     mount()
     const chips = [...document.querySelectorAll<HTMLAnchorElement>('.branch-chip')]

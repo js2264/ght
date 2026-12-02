@@ -30,8 +30,9 @@ npm run icons:app         # build/icon.png, after editing the mark
   CHANGELOG.md's `[Unreleased]` list, in the same commit.
 - **The page never talks to GitHub, and never sees the token.** Requests are the engine's
   (`src/engine/`), which runs in Node: the desktop app's main process or `ght serve`. The page gets
-  plain data — a `Snapshot`, then `Change`s (`src/model.ts`) — over the preload's five calls or the
-  server's stream. Anything that crosses is checked on the receiving side.
+  plain data — a `Snapshot`, then `Change`s (`src/model.ts`) — over the preload's six calls or the
+  server's stream, and asks for actions (SPECS §3.8) the engine checks again and does. Anything that
+  crosses is checked on the receiving side.
 - **Every REST poll is conditional, and GraphQL is sent only on change** (SPECS §3.2). A new poll
   goes through `GitHub.get`, which keeps the ETags; a new detail is read only when its list said
   something changed, or when it is owed (`stale`).

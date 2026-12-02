@@ -158,6 +158,8 @@ export function demoInfo(state: RepoState, now: number): RepoInfo {
   const languages = seed?.languages ?? (state.repo.language === null ? [] : [[state.repo.language, 1] as [string, number]])
   const release = seed?.release
   return {
+    // The demo's repositories squash, as the owner's do; the lab's allow a merge commit too.
+    mergeMethods: state.repo.owner === 'koszullab' ? ['merge', 'squash'] : ['squash'],
     homepage: seed?.homepage ?? null,
     topics: seed?.topics ?? [],
     licence: seed?.licence === undefined ? null : seed.licence === null ? null : { spdx: seed.licence[0], name: seed.licence[1] },

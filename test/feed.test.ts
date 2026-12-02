@@ -84,7 +84,7 @@ describe('the activity feed', () => {
     const state = repo({
       pulls: [pull(20, 'open', 30, null)],
       closed: [pull(19, 'closed', 2000, 90)],
-      info: { homepage: null, topics: [], licence: null, languages: [], watchers: 0, forks: 0, issues: 0, commits: null, createdAt: iso(99999), size: 0, release: { tag: 'v0.4.0', name: '', publishedAt: iso(120), url: 'https://github.com/js2264/ght/releases/tag/v0.4.0', prerelease: false, draft: false }, releases: 4, tags: 4, packages: [], pushedAt: iso(5) },
+      info: { mergeMethods: ['squash'], homepage: null, topics: [], licence: null, languages: [], watchers: 0, forks: 0, issues: 0, commits: null, createdAt: iso(99999), size: 0, release: { tag: 'v0.4.0', name: '', publishedAt: iso(120), url: 'https://github.com/js2264/ght/releases/tag/v0.4.0', prerelease: false, draft: false }, releases: 4, tags: 4, packages: [], pushedAt: iso(5) },
       packages: [{ registry: 'pypi', name: 'ght', url: 'https://pypi.org/project/ght/', version: '0.4.0', publishedAt: iso(100), downloads: null, devel: null, build: null, rank: null, years: null, requires: null, problem: null, checkedAt: iso(1) }],
     })
     const feed = feedOf({ repos: [state], layout: DEFAULT_LAYOUT }, NOW)

@@ -74,6 +74,15 @@ protects is the configuration file and the address bar's `#view/owner/name`.
 - **Releases** (`t`, SPECS §5.7): the latest release, the commits the default branch holds since it
   (one small GraphQL comparison, only when either moved), a draft waiting, what each registry serves
   and whether it is behind, and the releases before; *only released*, *unreleased commits*.
+- **The actions** (SPECS §3.8), each confirmed in a dialog that says what will happen and done by
+  the engine: re-run a run's failed jobs, cancel a run, start a workflow by hand with the inputs its
+  file declares, approve and merge a pull request (the methods its repository allows, a caution
+  when its checks failed or nobody approved it), mark a notification read (a second click) or all
+  of them; the engine checks each again, and the parts it moved are polled at once. Over IPC as a
+  sixth call, over `ght serve` as `POST /api/act`; the demo does to its board what GitHub would.
+- **Running is gold-brown** (#936921; #b39664 in the dark) instead of chromokit's violet, and a
+  view's own toggles stand apart; a card's workflows share their columns, so their strips of runs
+  line up whatever their times say.
 - **Refresh on `⌘R`, the theme on `⌘T`**: `r` and `t` are the issues and the releases now; the
   desktop app's window reload moves to `⇧⌘R`.
 - **Package filters** (SPECS §5.4): PyPI, Bioconductor and bioconda beside the owners, each with its

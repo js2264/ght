@@ -346,6 +346,9 @@ export const INFO_QUERY = /* GraphQL */ `
       homepageUrl
       createdAt
       diskUsage
+      mergeCommitAllowed
+      squashMergeAllowed
+      rebaseMergeAllowed
       forkCount
       licenseInfo { spdxId name }
       repositoryTopics(first: 20) { nodes { topic { name } } }
@@ -388,7 +391,11 @@ export function graphInfo(data: unknown, repo: Repo): RepoInfo {
       ? null
       : { tag: str(latest['tagName']), name: str(latest['name']) || str(latest['tagName']), publishedAt: str(latest['publishedAt']), url: str(latest['url']), prerelease: latest['isPrerelease'] === true, draft: false }
   const history = obj(obj(obj(node['defaultBranchRef'])['target'])['history'])
+  // As GitHub's merge button orders them; a repository that said nothing allows a merge commit.
+  const allowed = { merge: 'mergeCommitAllowed', squash: 'squashMergeAllowed', rebase: 'rebaseMergeAllowed' } as const
+  const methods = (['merge', 'squash', 'rebase'] as const).filter((method) => node[allowed[method]] === true)
   return {
+    mergeMethods: methods.length === 0 ? ['merge'] : methods,
     homepage: str(node['homepageUrl']) || null,
     topics: list(obj(node['repositoryTopics'])['nodes'])
       .map((item) => str(obj(obj(item)['topic'])['name']))

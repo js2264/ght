@@ -117,5 +117,12 @@ describe('ght serve', () => {
     expect(engine.snapshot().layout).toEqual(layout)
     const notAnObject = await fetch(`http://127.0.0.1:${port}/api/configure`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '[1, 2]' })
     expect(notAnObject.status).toBe(400)
+    // An action is answered with what happened, and only when it says it is JSON.
+    const acted = await fetch(`http://127.0.0.1:${port}/api/act`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ kind: 'mark-all-read' }) })
+    expect(acted.status).toBe(200)
+    expect(await acted.json()).toMatchObject({ ok: true })
+    expect(engine.snapshot().inbox.notices).toEqual([])
+    const formAct = await fetch(`http://127.0.0.1:${port}/api/act`, { method: 'POST', headers: { 'content-type': 'text/plain' }, body: '{"kind":"mark-all-read"}' })
+    expect(formAct.status).toBe(415)
   })
 })

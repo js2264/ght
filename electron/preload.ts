@@ -29,5 +29,7 @@ contextBridge.exposeInMainWorld('ghtDesktop', {
     focus: (value: unknown): void => ipcRenderer.send(CHANNELS.focus, key(value)),
     // Passed as data: the main process reads it as untrusted (src/engine/sync.ts `configure`).
     configure: (patch: unknown): void => ipcRenderer.send(CHANNELS.configure, typeof patch === 'object' && patch !== null ? JSON.parse(JSON.stringify(patch)) : {}),
+    // Passed as data, and answered with what happened: the main process checks it (src/engine/actions.ts).
+    act: (action: unknown): Promise<unknown> => ipcRenderer.invoke(CHANNELS.act, typeof action === 'object' && action !== null ? JSON.parse(JSON.stringify(action)) : {}),
   },
 })

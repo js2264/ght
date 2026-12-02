@@ -13,6 +13,7 @@
 import type { Branch, Commit, Issue, Metarepo, PackageInfo, Person, Pull, Release, RepoState, Run } from '../../model'
 import { STATE_WORDS, isMoving, worst } from '../../engine/states'
 import { el, link } from '../dom'
+import type { IconName } from '../icons'
 import { icon } from '../icons'
 import { avatar, labelChip, num, ring } from '../marks'
 import { elapsed, timeAgo } from '../time'
@@ -116,6 +117,15 @@ function body(state: RepoState, view: View, filters: Filters, context: CardConte
     ...content,
     state.problems.length === 0 ? null : el('p', { class: 'card-problem', title: state.problems.join('\n') }, icon('triangle-exclamation-point', { size: 12 }), state.problems[0] ?? ''),
   )
+}
+
+/**
+ * A row's action (SPECS §3.8): a small button that opens its confirmation —
+ * the window answers every `data-act` (src/app/App.ts). Shown on the row
+ * under the pointer or with the keyboard in it.
+ */
+export function actButton(act: string, name: IconName, title: string, data: Record<string, string>): HTMLElement {
+  return el('button', { class: 'row-act', type: 'button', title, attrs: { 'aria-label': title }, dataset: { act, ...data } }, icon(name, { size: 12 }))
 }
 
 function reading(what: string): HTMLElement {
@@ -276,6 +286,15 @@ export function pullRow(pull: Pull, withRepo = false): HTMLElement {
       ...pull.labels.slice(0, 2).map((label) => labelChip(label)),
       timeAgo(pull.updatedAt, 'row-time'),
     ),
+    // A pull request elsewhere — in the queues — is acted on on GitHub; a draft is neither approved nor merged.
+    withRepo || pull.draft
+      ? null
+      : el(
+          'span',
+          { class: 'row-acts' },
+          actButton('approve', 'check', `Approve #${pull.number}…`, { repo: pull.repo, pull: String(pull.number) }),
+          pull.mergeable === false ? null : actButton('merge', 'git-merge', `Merge #${pull.number}…`, { repo: pull.repo, pull: String(pull.number) }),
+        ),
   )
 }
 
@@ -466,7 +485,7 @@ function actions(state: RepoState, filters: Filters): HTMLElement[] {
   const out: HTMLElement[] = []
 
   const going = state.runs.filter((run) => isMoving(run.state))
-  if (going.length > 0) out.push(el('ol', { class: 'run-list is-going' }, ...going.slice(0, 4).map((run) => goingRow(run))))
+  if (going.length > 0) out.push(el('ol', { class: 'run-list is-going' }, ...going.slice(0, 4).map((run) => goingRow(run, repo.key))))
 
   const flows = workflowRows(state)
   if (flows.length > 0) out.push(el('ol', { class: 'flow-list' }, ...flows.slice(0, filters.compact ? 4 : 8)))
@@ -477,14 +496,14 @@ function actions(state: RepoState, filters: Filters): HTMLElement[] {
     for (const run of elsewhere) if (!latestPerBranch.has(`${run.branch}\u0000${run.workflowId}`)) latestPerBranch.set(`${run.branch}\u0000${run.workflowId}`, run)
     const rows = [...latestPerBranch.values()].slice(0, filters.compact ? 2 : 4)
     if (rows.length > 0) {
-      out.push(el('div', { class: 'card-subhead', text: 'other branches' }), el('ol', { class: 'run-list' }, ...rows.map((run) => runRow(run))))
+      out.push(el('div', { class: 'card-subhead', text: 'other branches' }), el('ol', { class: 'run-list' }, ...rows.map((run) => runRow(run, repo.key))))
     }
   }
   if (out.length === 0) out.push(empty('No run yet.', `${repo.url}/actions`, 'Actions on GitHub'))
   return out
 }
 
-function goingRow(run: Run): HTMLElement {
+function goingRow(run: Run, repo: string): HTMLElement {
   const jobs = run.jobs
   const fraction = jobs === null || jobs.total === 0 ? null : jobs.done / jobs.total
   const bar = el('div', { class: `cx-progress run-progress${fraction === null ? ' cx-progress--indeterminate' : ''}`, attrs: { role: 'progressbar', 'aria-label': 'Jobs done' } }, el('div', { class: 'cx-progress__fill' }))
@@ -510,6 +529,7 @@ function goingRow(run: Run): HTMLElement {
       bar,
       el('span', { class: 'run-jobs', text: jobs === null ? 'reading jobs…' : `${jobs.done}/${jobs.total} jobs${jobs.failed > 0 ? `, ${jobs.failed} failed` : ''}` }),
     ),
+    el('span', { class: 'row-acts' }, actButton('cancel-run', 'square', `Cancel ${run.name} #${run.number}…`, { repo, run: String(run.id) })),
   )
 }
 
@@ -544,11 +564,17 @@ function workflowRows(state: RepoState): HTMLElement[] {
         ),
       ),
       latestRun === undefined ? el('span', { class: 'card-sub', text: 'no run on the default branch' }) : timeAgo(latestRun.createdAt, 'row-time'),
+      el(
+        'span',
+        { class: 'row-acts' },
+        latestRun?.state === 'failed' ? actButton('rerun-failed', 'rotate-ccw', `Re-run the failed jobs of ${name} #${latestRun.number}…`, { repo: repo.key, run: String(latestRun.id) }) : null,
+        flow === undefined ? null : actButton('dispatch', 'play', `Run ${name} by hand…`, { repo: repo.key, workflow: String(flow.id) }),
+      ),
     )
   })
 }
 
-function runRow(run: Run): HTMLElement {
+function runRow(run: Run, repo: string): HTMLElement {
   return el(
     'li',
     { class: 'run-row' },
@@ -556,6 +582,7 @@ function runRow(run: Run): HTMLElement {
     link(run.url, { class: 'run-name', text: run.name, title: run.title }),
     el('span', { class: 'branch-tag', text: run.branch, title: `${run.event} on ${run.branch}` }),
     timeAgo(run.updatedAt, 'row-time'),
+    run.state === 'failed' ? el('span', { class: 'row-acts' }, actButton('rerun-failed', 'rotate-ccw', `Re-run the failed jobs of ${run.name} #${run.number}…`, { repo, run: String(run.id) })) : null,
   )
 }
 

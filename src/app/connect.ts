@@ -11,7 +11,7 @@
  *   pictures that must come out the same twice.
  */
 
-import type { Change, ConfigPatch, Snapshot } from '../model'
+import type { Action, ActionResult, Change, ConfigPatch, Snapshot } from '../model'
 import { DEV_API, TARGET } from '../version'
 import { fixClock } from '../clock'
 import { DemoEngine } from '../demo/engine'
@@ -36,7 +36,14 @@ export interface DesktopBridge {
     refresh(key?: string): void
     focus(key: string | null): void
     configure(patch: ConfigPatch): void
+    act(action: Action): Promise<ActionResult>
   }
+}
+
+/** An answer from the other side, read as untrusted: what an action says happened. */
+function result(value: unknown): ActionResult {
+  const body = typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {}
+  return { ok: body['ok'] === true, message: typeof body['message'] === 'string' ? body['message'] : 'No answer.', ...(Array.isArray(body['inputs']) ? { inputs: body['inputs'] as ActionResult['inputs'] } : {}) }
 }
 
 declare global {
@@ -73,6 +80,14 @@ class DesktopClient implements EngineClient {
   configure(patch: ConfigPatch): void {
     optimistic(this.mirror, patch)
     this.bridge.engine.configure(patch)
+  }
+
+  async act(action: Action): Promise<ActionResult> {
+    try {
+      return result(await this.bridge.engine.act(action))
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : String(error) }
+    }
   }
 }
 
@@ -123,6 +138,15 @@ class ServerClient implements EngineClient {
     optimistic(this.mirror, patch)
     void fetch('/api/configure', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(patch) })
   }
+
+  async act(action: Action): Promise<ActionResult> {
+    try {
+      const response = await fetch('/api/act', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(action) })
+      return response.ok ? result(await response.json()) : { ok: false, message: `The ght server answered ${response.status}.` }
+    } catch (error) {
+      return { ok: false, message: `The ght server could not be reached: ${error instanceof Error ? error.message : String(error)}` }
+    }
+  }
 }
 
 /** A desktop window whose preload did not run: says so, rather than passing the demo off as GitHub. */
@@ -148,6 +172,10 @@ class BrokenBridge implements EngineClient {
   focus(): void {}
 
   configure(): void {}
+
+  act(): Promise<ActionResult> {
+    return Promise.resolve({ ok: false, message: 'The window lost its bridge to the engine: quit ght and open it again.' })
+  }
 }
 
 export function connect(): EngineClient {
