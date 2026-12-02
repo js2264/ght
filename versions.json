@@ -1,6 +1,13 @@
 {
-  "latest": "d6c7948",
+  "latest": "914217a",
   "versions": [
+    {
+      "commit": "914217a",
+      "version": "0.1.0",
+      "date": "2026-12-02T17:31:41+01:00",
+      "subject": "The site: a sign-in first and nothing else, and a sign-in that works in a browser (#6)",
+      "tag": ""
+    },
     {
       "commit": "d6c7948",
       "version": "0.1.0",
