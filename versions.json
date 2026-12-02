@@ -1,6 +1,13 @@
 {
-  "latest": "c4d5c69",
+  "latest": "d6c7948",
   "versions": [
+    {
+      "commit": "d6c7948",
+      "version": "0.1.0",
+      "date": "2026-12-02T16:54:02+01:00",
+      "subject": "Step 5: the Issues and Releases views, the actions confirmed, and the site signed in with a token (#5)",
+      "tag": ""
+    },
     {
       "commit": "c4d5c69",
       "version": "0.1.0",
@@ -30,13 +37,5 @@
       "tag": ""
     }
   ],
-  "pulls": [
-    {
-      "number": 5,
-      "commit": "f352f68",
-      "title": "Step 5: the Issues and Releases views, the actions confirmed, and the site signed in with a token",
-      "branch": "js/zen-bell-55rth9",
-      "date": "2026-12-02T15:22:18Z"
-    }
-  ]
+  "pulls": []
 }
