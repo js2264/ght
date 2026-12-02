@@ -58,6 +58,8 @@ export interface Repo {
   pushedAt: string
   language: string | null
   stars: number
+  /** You administer it: its events can be forwarded to ght as they happen (SPECS §3.7). */
+  admin: boolean
 }
 
 export interface Commit {
@@ -348,6 +350,69 @@ export interface Queues {
   loaded: boolean
 }
 
+/** What a notification is about. */
+export type NoticeKind = 'pull' | 'issue' | 'release' | 'commit' | 'discussion' | 'run' | 'alert' | 'other'
+
+/**
+ * Why GitHub told you, in ght's words for its `reason`: a review asked of
+ * you, a mention (of you or of a team of yours), an assignment, a thread you
+ * opened, commented in or changed, a run of yours, one you watch or
+ * subscribed to, an invitation, a security alert, a deployment awaiting your
+ * approval.
+ */
+export type NoticeReason = 'review' | 'mention' | 'team' | 'assign' | 'author' | 'comment' | 'state' | 'ci' | 'subscribed' | 'manual' | 'invitation' | 'security' | 'approval' | 'other'
+
+/** One unread notification of yours (SPECS §6.3): a thread on GitHub, where something happened. */
+export interface Notice {
+  /** GitHub's id for the thread. */
+  id: string
+  /** `owner/name` of the repository it is in, tracked or not. */
+  repo: string
+  kind: NoticeKind
+  reason: NoticeReason
+  title: string
+  /** Where it is on GitHub: a pull request or an issue at its latest comment, a commit, a release, the runs. */
+  url: string
+  /** A pull request's or an issue's number. */
+  number: number | null
+  updatedAt: string
+}
+
+/** Your unread notifications, as GitHub's inbox holds them (SPECS §3.2, §6.3). */
+export interface Inbox {
+  /** Newest first. */
+  notices: Notice[]
+  /** More are unread than were read: the rest are on GitHub. */
+  more: boolean
+  /** Whether it has been read at least once. */
+  loaded: boolean
+  /** Why it could not be read, in a sentence; `null` when it was. */
+  problem: string | null
+}
+
+/** One repository whose events ght asked `gh webhook forward` for (SPECS §3.7). */
+export interface HookRepo {
+  key: string
+  /** `starting` until GitHub says the webhook is live; `failed` when it stopped, with why, until it is tried again. */
+  state: 'starting' | 'live' | 'failed'
+  /** When its last event arrived. */
+  lastEvent: string | null
+  /** What went wrong, in the forwarder's words, or `''`. */
+  message: string
+}
+
+/** Webhook forwarding, as the status bar says it (SPECS §3.7). */
+export interface Hooks {
+  /** `off` when the configuration asks for none, `unavailable` when it cannot be done here, `on` otherwise. */
+  state: 'off' | 'unavailable' | 'on'
+  /** A sentence on the state: why it is unavailable, or what it does. */
+  message: string
+  /** How many repositories the configuration allows at most. */
+  limit: number
+  /** Each repository forwarded, the most recently active first. */
+  repos: HookRepo[]
+}
+
 /** A rate-limit bucket, as GitHub's headers report it. */
 export interface Budget {
   limit: number
@@ -380,6 +445,8 @@ export interface EngineStatus {
   hot: number
   /** Where the configuration lives, for the status bar to name; empty in the demo. */
   configPath: string
+  /** Webhook forwarding: which repositories' events arrive as they happen (SPECS §3.7). */
+  hooks: Hooks
 }
 
 /**
@@ -454,6 +521,8 @@ export interface ConfigPatch {
   owners?: string[]
   include?: string[]
   exclude?: string[]
+  /** How many of the repositories you administer have their events forwarded; 0: none (SPECS §3.7). */
+  webhooks?: number
 }
 
 export interface Snapshot {
@@ -463,6 +532,8 @@ export interface Snapshot {
   layout: Layout
   /** The selected repository's history, while one is selected (SPECS §3.6). */
   graph: Graph | null
+  /** Your unread notifications (SPECS §6.3). */
+  inbox: Inbox
 }
 
 /** What changes, one message at a time, after the first snapshot. */
@@ -474,6 +545,7 @@ export type Change =
   | { type: 'status'; status: EngineStatus }
   | { type: 'layout'; layout: Layout }
   | { type: 'graph'; graph: Graph | null }
+  | { type: 'inbox'; inbox: Inbox }
 
 export const DEFAULT_LAYOUT: Layout = { order: [], hidden: [], metarepos: [], idleMonths: 6, maskedBranches: DEFAULT_MASKED_BRANCHES, maskBotBranches: true, branches: {} }
 

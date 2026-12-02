@@ -19,6 +19,9 @@ link from every name on screen to where it is on GitHub.
   request — from a clone of its commits alone that ght keeps in its cache, `gh-pages`, release and
   bots' branches hidden until a click shows them; Repository says what GitHub, PyPI, Bioconductor
   and bioconda say of it and of its packages.
+- **What is asked of you, and what just happened.** The status bar holds your GitHub inbox (`n`)
+  and a feed of what happened on the board (`f`); where you administer a repository, its webhooks
+  can be forwarded to ght for updates the moment they happen.
 
 The demo, on recorded data, is at <https://js2264.github.io/ght/>.
 
@@ -73,11 +76,25 @@ Change them in the app — **Settings**, on `,` — or in the file, which ght re
 app keeps the board's arrangement in the same file, under `board:`, and leaves your comments in it
 alone.
 
+### Instant updates
+
+ght polls, and an unchanged answer costs nothing; but a quiet repository is asked only every half
+hour. For the repositories you administer, gh's webhook extension can bring their events to ght as
+they happen:
+
+```bash
+gh extension install cli/gh-webhook
+```
+
+then say how many repositories in **Settings** → *instant updates*, or in the file (`webhooks: 6`):
+the ones that moved most recently are forwarded, each with a webhook the extension puts on it for
+as long as ght runs. The status bar's *instant* says which are live.
+
 ## Keys
 
-`c` `p` `a` the three views · `\` the drawer · `1` `2` `3` `4` the columns · `j` `k` the next and
-previous card · `Shift+J` `Shift+K` move it · `o` open it on GitHub · `/` filter · `r` refresh ·
-`t` theme · `,` settings · `⌘K` everything · `?` the keys.
+`c` `p` `a` the three views · `\` the drawer · `1` `2` `3` `4` the columns · `n` the inbox · `f`
+the activity feed · `j` `k` the next and previous card · `Shift+J` `Shift+K` move it · `o` open it
+on GitHub · `/` filter · `r` refresh · `t` theme · `,` settings · `⌘K` everything · `?` the keys.
 
 ## Developing
 

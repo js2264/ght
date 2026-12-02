@@ -14,13 +14,14 @@
  */
 
 import type { EngineClient } from '../engine/client'
-import type { Change, ConfigPatch, EngineStatus, Graph, JobState, Layout, Pull, RepoState, Run, Snapshot } from '../model'
+import type { Change, ConfigPatch, EngineStatus, Graph, JobState, Layout, Notice, Pull, RepoState, Run, Snapshot } from '../model'
 import { DEFAULT_LAYOUT, activityOf } from '../model'
 import { normalizeLayout } from '../layout'
 import { drawnHistory, drawsRef, judgeBranches, maskSignature } from '../branches'
 import { now } from '../clock'
 import { demoQueues, demoRepos, DEPENDABOT, OWNER, rng, sha } from './data'
 import { demoGraph } from './graph'
+import { demoHooks, demoInbox, pullNotice, runNotice, sortNotices } from './inbox'
 
 /** Where the demo keeps the board's layout: this browser, as the site has no file to write. */
 const LAYOUT_KEY = 'ght:demo:layout'
@@ -88,14 +89,16 @@ export class DemoEngine implements EngineClient {
     const at = now()
     this.random = rng((options.seed ?? 2264) + 1)
     const repos = demoRepos(at, options.seed)
+    const queues = demoQueues(at)
     this.state = {
       status: this.status(repos, at),
       repos,
-      queues: demoQueues(at),
+      queues,
       // A still demo is a picture, and a picture must not depend on what an
       // earlier visit to this browser arranged.
       layout: readLayout(options.still === true),
       graph: null,
+      inbox: demoInbox(at, repos, queues),
     }
   }
 
@@ -203,6 +206,7 @@ export class DemoEngine implements EngineClient {
       rate: { core: null, graphql: null, search: null },
       hot,
       configPath: '',
+      hooks: demoHooks(repos),
     }
   }
 
@@ -228,6 +232,9 @@ export class DemoEngine implements EngineClient {
       case 'graph':
         this.state = { ...this.state, graph: change.graph }
         break
+      case 'inbox':
+        this.state = { ...this.state, inbox: change.inbox }
+        break
       default:
         break
     }
@@ -245,6 +252,11 @@ export class DemoEngine implements EngineClient {
       if (next !== state) {
         this.publish({ type: 'repo', state: next })
         changed.add(next.repo.key)
+        // A workflow of yours that failed on the default branch is in your inbox.
+        for (const run of next.runs) {
+          const before = state.runs.find((each) => each.id === run.id)
+          if (run.state === 'failed' && before !== undefined && before.state !== 'failed' && run.branch === next.repo.defaultBranch) this.notify(runNotice(next, run))
+        }
       }
     }
 
@@ -261,12 +273,26 @@ export class DemoEngine implements EngineClient {
       if (next !== null) {
         this.publish({ type: 'repo', state: next })
         changed.add(next.repo.key)
+        const opened = next.pulls[0]
+        if (opened !== undefined && opened.author.bot && opened.createdAt === iso(at)) this.notify(pullNotice(opened, 'subscribed'))
       }
+    }
+    // Now and then a notification is read on GitHub, and leaves the inbox; a
+    // review asked of you stays until it is given.
+    if (this.ticks % 37 === 0) {
+      const notices = this.state.inbox.notices
+      const read = [...notices].reverse().find((notice) => notice.reason !== 'review')
+      if (read !== undefined) this.publish({ type: 'inbox', inbox: { ...this.state.inbox, notices: notices.filter((notice) => notice !== read) } })
     }
 
     if (changed.size > 0 || this.ticks % 4 === 0) {
       this.publish({ type: 'status', status: this.status(this.state.repos, at) })
     }
+  }
+
+  /** A new notification, at the top of the inbox. */
+  private notify(notice: Notice): void {
+    this.publish({ type: 'inbox', inbox: { ...this.state.inbox, notices: sortNotices([notice, ...this.state.inbox.notices]).slice(0, 50) } })
   }
 
   /** Move a repository's queued and running runs one step on. */

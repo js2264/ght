@@ -20,13 +20,14 @@
  * right; the view rebuilds one card.
  */
 
-import type { Budget, Change, ConfigPatch, EngineStatus, Graph, GraphBranch, Layout, PackageInfo, Person, Pull, Queues, Repo, RepoState, Snapshot } from '../model'
+import type { Budget, Change, ConfigPatch, EngineStatus, Graph, GraphBranch, HookRepo, Hooks, Layout, PackageInfo, Person, Pull, Queues, Repo, RepoState, Snapshot } from '../model'
 import { REPO_KEY, activityOf, emptyState, repoKey } from '../model'
-import { normalizeLayout } from '../layout'
-import { applyChange, emptySnapshot, type EngineClient } from './client'
+import { isOnBoard, normalizeLayout } from '../layout'
+import { NO_HOOKS, applyChange, emptySnapshot, type EngineClient } from './client'
 import { GitHub, GitHubError, type Resource } from './github'
 import type { HistoryStore } from './history'
-import { INFO_QUERY, PULLS_QUERY, REFS_QUERY, graphBranches, graphInfo, graphPulls, restJobs, restPerson, restRepo, restRuns, restWorkflows, searchPull } from './map'
+import { MAX_HOOKS, hookNews, type Forwarder } from './hooks'
+import { INFO_QUERY, PULLS_QUERY, REFS_QUERY, graphBranches, graphInfo, graphPulls, restJobs, restNotices, restPerson, restRepo, restRuns, restWorkflows, searchPull } from './map'
 import { Registries } from './registries'
 import { drawsRef, judgeBranches, maskSignature } from '../branches'
 import { budgetFactor, nextDue, tierOf, type Part } from './schedule'
@@ -39,6 +40,8 @@ export interface Config {
   include: string[]
   /** Repositories left out, by `owner/name`. */
   exclude: string[]
+  /** How many of the repositories you administer have their webhooks forwarded; 0 or none: no forwarding (SPECS §3.7). */
+  webhooks?: number
 }
 
 export interface EngineOptions {
@@ -55,12 +58,18 @@ export interface EngineOptions {
   history?: HistoryStore
   /** The package registries (SPECS §3.5); made with {@link fetch} when not given. */
   registries?: Registries
+  /** Webhook forwarding (SPECS §3.7); none, and every change waits for its poll. */
+  hooks?: Forwarder
 }
 
 const SECOND = 1000
 const MINUTE = 60 * SECOND
 const DISCOVERY_EVERY = 10 * MINUTE
 const QUEUES_EVERY = 2 * MINUTE
+/** The inbox, at most this often: GitHub's `X-Poll-Interval` may ask for longer. */
+const INBOX_EVERY = MINUTE
+/** An inbox GitHub would not show is asked for again this much later. */
+const INBOX_REFUSED = 10 * MINUTE
 const CONCURRENCY = 4
 const PARTS: Part[] = ['branches', 'pulls', 'runs', 'jobs', 'workflows']
 const BRANCHES = 12
@@ -110,6 +119,13 @@ export class GitHubEngine implements EngineClient {
   private discoveredAt = 0
   private discovering = false
   private queuesAt = 0
+  private inboxAt = 0
+  private inboxEvery = INBOX_EVERY
+  /** Repositories whose info a webhook said moved (a release, a tag): read again whether or not they were pushed to. */
+  private readonly infoOwed = new Set<string>()
+  /** Whether webhooks can be forwarded here: unknown until asked, then `null` or why not. */
+  private hookReason: string | null | undefined = undefined
+  private hookChecking = false
   private pausedUntil = 0
   private statusQueued = false
   /**
@@ -126,9 +142,10 @@ export class GitHubEngine implements EngineClient {
     const empty = emptySnapshot('github')
     this.state = {
       ...empty,
-      status: { ...empty.status, configPath: options.configPath ?? '', owners: options.config.owners, include: options.config.include, exclude: options.config.exclude },
+      status: { ...empty.status, configPath: options.configPath ?? '', owners: options.config.owners, include: options.config.include, exclude: options.config.exclude, hooks: { ...NO_HOOKS, limit: hookLimit(options.config) } },
       layout: normalizeLayout(options.layout ?? empty.layout),
     }
+    options.hooks?.listen({ event: (key, payload) => this.onHook(key, payload), state: (key, state, message) => this.onHookState(key, state, message) })
   }
 
   /**
@@ -145,6 +162,7 @@ export class GitHubEngine implements EngineClient {
     const owners = list(patch.owners, (item) => (/^[A-Za-z0-9][A-Za-z0-9-]*$/.test(item.trim()) ? item.trim() : null))
     const include = list(patch.include, parseRepoKey)
     const exclude = list(patch.exclude, parseRepoKey)
+    const webhooks = typeof patch.webhooks === 'number' && Number.isInteger(patch.webhooks) ? Math.min(MAX_HOOKS, Math.max(0, patch.webhooks)) : null
     let rediscover = false
     if (owners !== null && JSON.stringify(owners) !== JSON.stringify(config.owners)) {
       config.owners = owners
@@ -170,6 +188,9 @@ export class GitHubEngine implements EngineClient {
       this.discoveredAt = 0
       this.setStatus({ owners: config.owners.length > 0 ? config.owners : this.state.status.owners, include: config.include, exclude: config.exclude })
     }
+    if (webhooks !== null && webhooks !== hookLimit(config)) config.webhooks = webhooks
+    // What is on the board, or how many may be forwarded, may have moved.
+    if (webhooks !== null || patch.layout !== undefined) this.pickHooks()
     this.options.persist?.(config, this.state.layout)
   }
 
@@ -182,6 +203,7 @@ export class GitHubEngine implements EngineClient {
   stop(): void {
     if (this.timer !== null) clearInterval(this.timer)
     this.timer = null
+    this.options.hooks?.stop()
   }
 
   snapshot(): Snapshot {
@@ -199,6 +221,9 @@ export class GitHubEngine implements EngineClient {
     if (key === undefined) {
       this.discoveredAt = 0
       this.queuesAt = 0
+      this.inboxAt = 0
+      // gh's webhook extension may have been installed since: asked again.
+      if (this.hookReason !== null) this.hookReason = undefined
       if (this.pausedUntil !== Number.POSITIVE_INFINITY) this.pausedUntil = 0
     }
     if (this.focused !== null && keys.includes(this.focused)) this.followGraph(false)
@@ -289,6 +314,7 @@ export class GitHubEngine implements EngineClient {
       if (this.discoveredAt === 0) return
     }
     if (now - this.queuesAt > QUEUES_EVERY) void this.queues()
+    if (now - this.inboxAt > this.inboxEvery) void this.inbox()
 
     const factor = this.factor()
     if (!Number.isFinite(factor)) {
@@ -333,7 +359,7 @@ export class GitHubEngine implements EngineClient {
     const later = [...this.state.repos].sort((a, b) => (a.repo.key === this.focused ? -1 : b.repo.key === this.focused ? 1 : a.activity < b.activity ? 1 : a.activity > b.activity ? -1 : 0))
     for (const state of later) {
       const key = state.repo.key
-      if (this.running < CONCURRENCY && !this.busy.has(id(key, 'info')) && (state.info === null || state.info.pushedAt !== state.repo.pushedAt)) {
+      if (this.running < CONCURRENCY && !this.busy.has(id(key, 'info')) && (state.info === null || state.info.pushedAt !== state.repo.pushedAt || this.infoOwed.has(key))) {
         const last = this.last.get(id(key, 'info')) ?? 0
         if (last === 0 || now - last >= INFO_RETRY) void this.run(key, 'info')
       }
@@ -350,6 +376,8 @@ export class GitHubEngine implements EngineClient {
     this.busy.add(which)
     this.running += 1
     this.last.set(which, Date.now())
+    // A webhook that says the info moved again while it is read owes another read.
+    const owed = part === 'info' && this.infoOwed.delete(key)
     try {
       if (part === 'branches') await this.branches(key)
       else if (part === 'pulls') await this.pulls(key)
@@ -363,6 +391,7 @@ export class GitHubEngine implements EngineClient {
       if (part === 'info') this.last.set(which, 0)
       else this.clearProblem(key, part)
     } catch (error) {
+      if (owed) this.infoOwed.add(key)
       if (part === 'info') this.infoFailed(error, key)
       else this.fail(error, key, part)
     } finally {
@@ -385,7 +414,7 @@ export class GitHubEngine implements EngineClient {
     }
   }
 
-  private fail(error: unknown, key: string | null, part: Part | 'discovery' | 'queues'): void {
+  private fail(error: unknown, key: string | null, part: Part | 'discovery' | 'queues' | 'inbox'): void {
     const problem = error instanceof GitHubError ? error : new GitHubError(error instanceof Error ? error.message : String(error), -1)
     this.options.log?.(`${key ?? ''} ${part}: ${problem.message}`)
     if (problem.isAuth) {
@@ -415,7 +444,7 @@ export class GitHubEngine implements EngineClient {
     // A repository that refuses one part — Actions turned off, a branch list on
     // an empty repository — says so on its card, and is asked again on its
     // tier's clock like everything else.
-    const words = { branches: 'The branches', pulls: 'The pull requests', runs: 'The runs', jobs: 'The jobs', workflows: 'The workflows', discovery: '', queues: '' }[part]
+    const words = { branches: 'The branches', pulls: 'The pull requests', runs: 'The runs', jobs: 'The jobs', workflows: 'The workflows', discovery: '', queues: '', inbox: '' }[part]
     this.update(key, (state) => ({
       ...state,
       loaded: {
@@ -492,6 +521,7 @@ export class GitHubEngine implements EngineClient {
       this.trouble.owners = refused.length === 0 ? '' : `Could not list the repositories of ${refused.join('; ')}.`
       this.setStatus({ owners, me, lastSync: new Date().toISOString() })
       this.recompute()
+      this.pickHooks()
     } catch (error) {
       // Asked again in half a minute rather than in ten.
       this.discoveredAt = this.discoveredAt === 0 ? 0 : Date.now() - DISCOVERY_EVERY + 30 * SECOND
@@ -528,6 +558,117 @@ export class GitHubEngine implements EngineClient {
       this.publish({ type: 'queues', queues })
     } catch (error) {
       this.fail(error, null, 'queues')
+    }
+  }
+
+  /**
+   * Your unread notifications (SPECS §3.2): one conditional request, free when
+   * nothing changed, no more often than GitHub's `X-Poll-Interval` says.
+   */
+  private async inbox(): Promise<void> {
+    this.inboxAt = Date.now()
+    try {
+      const answer = await this.github.get<unknown>('/notifications?per_page=50')
+      this.inboxEvery = Math.max(INBOX_EVERY, (answer.poll ?? 0) * SECOND)
+      const held = this.state.inbox
+      if (!answer.changed && held.loaded && held.problem === null) return
+      const inbox = { notices: restNotices(answer.data), more: answer.next !== null, loaded: true, problem: null }
+      if (JSON.stringify(inbox) !== JSON.stringify(held)) this.publish({ type: 'inbox', inbox })
+    } catch (error) {
+      const problem = error instanceof GitHubError ? error : new GitHubError(error instanceof Error ? error.message : String(error), -1)
+      if (problem.isAuth || problem.isRateLimit || problem.isOffline) {
+        this.fail(problem, null, 'inbox')
+        return
+      }
+      // A token GitHub shows no notifications to — a fine-grained one, an
+      // app's — costs the inbox and nothing else.
+      this.options.log?.(`inbox: ${problem.message}`)
+      this.inboxEvery = INBOX_REFUSED
+      const why = problem.status === 403 || problem.status === 404 ? `GitHub shows notifications only to gh's own sign-in, or to a classic token with the notifications scope (${problem.message}).` : `Your notifications could not be read: ${problem.message}`
+      this.publish({ type: 'inbox', inbox: { ...this.state.inbox, loaded: true, problem: why } })
+    }
+  }
+
+  // ---- webhooks (SPECS §3.7) ----------------------------------------------------
+
+  /**
+   * Choose the repositories whose webhooks are forwarded: those you
+   * administer, on the board and not archived, the most recently active
+   * first, as many as the configuration allows. Chosen again after each
+   * discovery and whenever the board or the number changes.
+   */
+  private pickHooks(): void {
+    const forwarder = this.options.hooks
+    const limit = hookLimit(this.options.config)
+    const set = (hooks: Omit<Hooks, 'limit'>): void => this.setStatus({ hooks: { ...hooks, limit } })
+    if (limit === 0) {
+      forwarder?.watch([])
+      set({ ...NO_HOOKS, repos: [] })
+      return
+    }
+    if (forwarder === undefined) {
+      set({ state: 'unavailable', message: 'This engine forwards no webhooks.', repos: [] })
+      return
+    }
+    if (this.hookReason === undefined) {
+      // Whether gh and its webhook extension are here: asked once, and again on a refresh.
+      if (!this.hookChecking) {
+        this.hookChecking = true
+        set({ state: 'on', message: 'Looking for gh’s webhook extension…', repos: [] })
+        void forwarder
+          .available()
+          .then(
+            (reason) => {
+              this.hookReason = reason
+            },
+            (error: unknown) => {
+              this.hookReason = error instanceof Error ? error.message : String(error)
+            },
+          )
+          .finally(() => {
+            this.hookChecking = false
+            this.pickHooks()
+          })
+      }
+      return
+    }
+    if (this.hookReason !== null) {
+      forwarder.watch([])
+      set({ state: 'unavailable', message: this.hookReason, repos: [] })
+      return
+    }
+    const now = Date.now()
+    const keys = this.state.repos
+      .filter((state) => state.repo.admin && !state.repo.archived && isOnBoard(state, this.state.layout, now))
+      .sort((a, b) => (a.activity < b.activity ? 1 : a.activity > b.activity ? -1 : 0))
+      .slice(0, limit)
+      .map((state) => state.repo.key)
+    forwarder.watch(keys)
+    const held = new Map(this.state.status.hooks.repos.map((repo) => [repo.key, repo]))
+    set({
+      state: 'on',
+      message: keys.length === 0 ? 'You administer none of the repositories on the board.' : `The events of the ${keys.length === 1 ? 'repository' : `${keys.length} repositories`} you administer that moved most recently arrive as they happen; the others wait for their poll.`,
+      repos: keys.map((key) => held.get(key) ?? { key, state: 'starting', lastEvent: null, message: '' }),
+    })
+  }
+
+  private onHookState(key: string, state: HookRepo['state'], message: string): void {
+    const hooks = this.state.status.hooks
+    if (!hooks.repos.some((repo) => repo.key === key)) return
+    this.setStatus({ hooks: { ...hooks, repos: hooks.repos.map((repo) => (repo.key === key ? { ...repo, state, message } : repo)) } })
+  }
+
+  /** A delivery: the parts it says moved are polled now, and what only a detail holds is read even on a 304. */
+  private onHook(key: string, payload: unknown): void {
+    const news = hookNews(payload)
+    if (news === null || news.key.toLowerCase() !== key.toLowerCase() || this.get(key) === undefined) return
+    const hooks = this.state.status.hooks
+    const at = new Date().toISOString()
+    this.setStatus({ hooks: { ...hooks, repos: hooks.repos.map((repo) => (repo.key === key ? { ...repo, state: 'live', lastEvent: at, message: '' } : repo)) } })
+    for (const part of news.stale) this.stale[part].add(key)
+    for (const part of news.parts) {
+      if (part === 'info') this.infoOwed.add(key)
+      else this.last.set(id(key, part), 0)
     }
   }
 
@@ -764,4 +905,10 @@ export function parseRepoKey(text: string): string | null {
   const match = /^(?:https:\/\/github\.com\/)?([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(text.trim())
   const key = match === null ? null : repoKey(match[1] ?? '', match[2] ?? '')
   return key !== null && REPO_KEY.test(key) ? key : null
+}
+
+/** How many repositories the configuration lets forward, within what ght allows. */
+function hookLimit(config: Config): number {
+  const limit = config.webhooks ?? 0
+  return Number.isInteger(limit) ? Math.min(MAX_HOOKS, Math.max(0, limit)) : 0
 }

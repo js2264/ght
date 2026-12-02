@@ -655,6 +655,8 @@ export function demoRepos(now: number, seed = 2264): RepoState[] {
         pushedAt: iso(now - newest * MINUTE),
         language: repoSeed.language,
         stars: repoSeed.stars,
+        // The owner's own repositories are the demo's to administer; the lab's are not.
+        admin: repoSeed.owner === OWNER.login,
       },
       branches,
       pulls,

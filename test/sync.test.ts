@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { DEFAULT_LAYOUT, type GraphCommit, type Layout, type RefHead } from '../src/model'
+import { DEFAULT_LAYOUT, type GraphCommit, type HookRepo, type Layout, type RefHead } from '../src/model'
 import type { HistoryStore } from '../src/engine/history'
+import type { Forwarder, HookListener } from '../src/engine/hooks'
 import { GitHubEngine, parseRepoKey, type Config } from '../src/engine/sync'
 
 /**
@@ -10,13 +11,30 @@ import { GitHubEngine, parseRepoKey, type Config } from '../src/engine/sync'
  */
 function fakeGitHub() {
   const etags = new Map<string, number>()
-  const counts = { rest: 0, unchanged: 0, graphql: 0, info: 0, registry: 0 }
+  const counts = { rest: 0, unchanged: 0, graphql: 0, info: 0, registry: 0, inbox: 0, pullsPolls: 0, pullsQueries: 0 }
   let pushedAt = '2026-12-01T10:00:00Z'
   let graphqlFails = false
+  let inboxRefused = false
   const refused = new Set<string>()
-  const repo = (name: string) => ({ name, owner: { login: 'js2264' }, html_url: `https://github.com/js2264/${name}`, default_branch: 'main', pushed_at: pushedAt, fork: false, archived: false })
+  // You administer chromokit; ght is a repository of yours you only write to, here.
+  const repo = (name: string) => ({ name, owner: { login: 'js2264' }, html_url: `https://github.com/js2264/${name}`, default_branch: 'main', pushed_at: pushedAt, fork: false, archived: false, permissions: { admin: name !== 'ght', push: true } })
+  const thread = (id: string, type: string, url: string | null, reason: string, updated: string, comment: string | null = null) => ({
+    id,
+    unread: true,
+    reason,
+    updated_at: updated,
+    last_read_at: null,
+    subject: { title: `Thread ${id}`, url, latest_comment_url: comment, type },
+    repository: { full_name: 'koszullab/metaTOR', html_url: 'https://github.com/koszullab/metaTOR' },
+    url: `https://api.github.com/notifications/threads/${id}`,
+  })
+  let threads = [
+    thread('11', 'PullRequest', 'https://api.github.com/repos/koszullab/metaTOR/pulls/411', 'review_requested', '2026-12-01T11:00:00Z'),
+    thread('12', 'Issue', 'https://api.github.com/repos/koszullab/metaTOR/issues/12', 'mention', '2026-12-01T11:30:00Z', 'https://api.github.com/repos/koszullab/metaTOR/issues/comments/9001'),
+  ]
   const body = (path: string): unknown => {
     if (path === '/user') return { login: 'js2264', type: 'User' }
+    if (path.startsWith('/notifications')) return threads
     if (path.startsWith('/user/repos')) return [repo('chromokit'), repo('ght')]
     if (path.startsWith('/users/koszullab')) return { login: 'koszullab', type: 'Organization' }
     if (path.startsWith('/orgs/koszullab/repos')) return [{ ...repo('metaTOR'), owner: { login: 'koszullab' } }]
@@ -45,6 +63,7 @@ function fakeGitHub() {
         const name = String(JSON.parse(String(init?.body)).variables?.name)
         return new Response(JSON.stringify({ data: { repository: { licenseInfo: { spdxId: 'MIT', name: 'MIT License' }, releases: { totalCount: 0, nodes: [] }, pyproject: name === 'chromokit' ? { text: '[project]\nname = "chromokit"\n' } : null } } }), { headers: { ...rate, 'x-ratelimit-resource': 'graphql' } })
       }
+      if (!query.includes('Refs')) counts.pullsQueries += 1
       const data = query.includes('Refs')
         ? { repository: { parent: null, defaultBranchRef: null, refs: { nodes: [{ name: 'main', compare: { aheadBy: 0, behindBy: 0 }, target: { oid: 'abc', committedDate: '2026-12-01T10:00:00Z', history: { nodes: [{ oid: 'abc', messageHeadline: 'Fix', committedDate: '2026-12-01T10:00:00Z', url: 'u', author: { name: 'J', user: null }, statusCheckRollup: { state: 'SUCCESS' } }] } } }] } } }
         : { repository: { pullRequests: { nodes: [] } } }
@@ -53,6 +72,12 @@ function fakeGitHub() {
     for (const owner of refused) {
       if (path.includes(`/orgs/${owner}/`) || path.includes(`/users/${owner}`)) return new Response(JSON.stringify({ message: 'Forbidden by the organisation' }), { status: 403, headers: rate })
     }
+    if (path.startsWith('/notifications')) {
+      counts.inbox += 1
+      if (inboxRefused) return new Response(JSON.stringify({ message: 'Resource not accessible by personal access token' }), { status: 403, headers: rate })
+      Object.assign(rate, { 'x-poll-interval': '90' })
+    }
+    if (path.includes('/pulls?')) counts.pullsPolls += 1
     const data = body(path)
     if (data === null) return new Response(JSON.stringify({ message: 'Not Found' }), { status: 404, headers: rate })
     const etag = `"${etags.get(url.pathname) ?? 1}"`
@@ -76,6 +101,42 @@ function fakeGitHub() {
     },
     refuse(owner: string) {
       refused.add(owner)
+    },
+    refuseInbox(on: boolean) {
+      inboxRefused = on
+    },
+    /** A new notification: the inbox answers anew. */
+    notify(id: string, at: string) {
+      threads = [thread(id, 'Release', 'https://api.github.com/repos/koszullab/metaTOR/releases/77', 'subscribed', at), ...threads]
+      etags.set('/notifications', (etags.get('/notifications') ?? 1) + 1)
+    },
+  }
+}
+
+/** A forwarder that forwards nothing, and lets a test say what a forward would. */
+function fakeForwarder(reason: string | null = null) {
+  const watched: string[][] = []
+  let listener: HookListener | null = null
+  const forwarder: Forwarder = {
+    available: async () => reason,
+    watch: (keys) => {
+      watched.push([...keys])
+    },
+    listen: (each) => {
+      listener = each
+    },
+    stop: () => {
+      watched.push([])
+    },
+  }
+  return {
+    forwarder,
+    watched,
+    say(key: string, state: HookRepo['state'], message = '') {
+      listener?.state(key, state, message)
+    },
+    deliver(key: string, payload: unknown) {
+      listener?.event(key, payload)
     },
   }
 }
@@ -245,6 +306,118 @@ describe('what the engine reads beyond the activity', () => {
     engine.focus('js2264/chromokit')
     await vi.advanceTimersByTimeAsync(500)
     expect(engine.snapshot().graph).toMatchObject({ state: 'unavailable', message: 'git is not installed.' })
+    engine.stop()
+  })
+})
+
+describe('the inbox', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-01T12:00:00Z'))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('reads your unread notifications, no more often than GitHub asks, and again when they change', async () => {
+    const github = fakeGitHub()
+    const engine = new GitHubEngine({ token: 't', config: config({ exclude: ['js2264/ght'] }), fetch: github.fetcher })
+    engine.start()
+    await settle(engine, () => engine.snapshot().inbox.loaded)
+    const inbox = engine.snapshot().inbox
+    expect(inbox.problem).toBeNull()
+    expect(inbox.notices.map((notice) => [notice.id, notice.kind, notice.reason, notice.url])).toEqual([
+      ['12', 'issue', 'mention', 'https://github.com/koszullab/metaTOR/issues/12#issuecomment-9001'],
+      ['11', 'pull', 'review', 'https://github.com/koszullab/metaTOR/pull/411'],
+    ])
+    expect(github.counts.inbox).toBe(1)
+    // GitHub asked for ninety seconds between two reads.
+    await vi.advanceTimersByTimeAsync(80_000)
+    expect(github.counts.inbox).toBe(1)
+    await vi.advanceTimersByTimeAsync(15_000)
+    expect(github.counts.inbox).toBe(2)
+    expect(engine.snapshot().inbox).toBe(inbox)
+    github.notify('13', '2026-12-01T12:01:00Z')
+    await settle(engine, () => engine.snapshot().inbox.notices.length === 3, 100)
+    expect(engine.snapshot().inbox.notices[0]).toMatchObject({ id: '13', kind: 'release', url: 'https://github.com/koszullab/metaTOR/releases' })
+    engine.stop()
+  })
+
+  it('says why GitHub will not show a token its notifications, and stays live', async () => {
+    const github = fakeGitHub()
+    github.refuseInbox(true)
+    const engine = new GitHubEngine({ token: 't', config: config({ exclude: ['js2264/ght'] }), fetch: github.fetcher })
+    engine.start()
+    await settle(engine, () => engine.snapshot().inbox.loaded && engine.snapshot().repos[0]?.loaded.branches === true)
+    expect(engine.snapshot().inbox.problem).toMatch(/notifications scope.*Resource not accessible by personal access token/)
+    expect(engine.snapshot().status.state).toBe('live')
+    // Asked again only ten minutes later.
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(github.counts.inbox).toBe(1)
+    engine.stop()
+  })
+})
+
+describe('webhook forwarding', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-12-01T12:00:00Z'))
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('is off until the configuration asks for it', async () => {
+    const github = fakeGitHub()
+    const hooks = fakeForwarder()
+    const engine = new GitHubEngine({ token: 't', config: config(), fetch: github.fetcher, hooks: hooks.forwarder })
+    engine.start()
+    await settle(engine, () => engine.snapshot().repos.length === 2)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(engine.snapshot().status.hooks).toMatchObject({ state: 'off', limit: 0, repos: [] })
+    expect(hooks.watched.every((keys) => keys.length === 0)).toBe(true)
+    engine.stop()
+  })
+
+  it('forwards the repositories you administer, and polls at once what a delivery says moved', async () => {
+    const github = fakeGitHub()
+    const hooks = fakeForwarder()
+    const engine = new GitHubEngine({ token: 't', config: config({ webhooks: 4 }), fetch: github.fetcher, hooks: hooks.forwarder })
+    engine.start()
+    await settle(engine, () => engine.snapshot().repos.every((state) => state.loaded.pulls) && engine.snapshot().repos.length === 2 && engine.snapshot().status.hooks.repos.length === 1)
+    // ght is yours to write to, not to administer: only chromokit.
+    expect(hooks.watched.at(-1)).toEqual(['js2264/chromokit'])
+    expect(engine.snapshot().status.hooks).toMatchObject({ state: 'on', limit: 4, repos: [{ key: 'js2264/chromokit', state: 'starting' }] })
+    hooks.say('js2264/chromokit', 'live')
+    await vi.advanceTimersByTimeAsync(300)
+    expect(engine.snapshot().status.hooks.repos[0]?.state).toBe('live')
+    // A review: the pull requests are polled now, and read even though their list did not change.
+    const polls = github.counts.pullsPolls
+    const queries = github.counts.pullsQueries
+    hooks.deliver('js2264/chromokit', { action: 'submitted', review: { state: 'approved' }, pull_request: { number: 3 }, repository: { full_name: 'js2264/chromokit' } })
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(github.counts.pullsPolls).toBe(polls + 1)
+    expect(github.counts.pullsQueries).toBe(queries + 1)
+    expect(engine.snapshot().status.hooks.repos[0]?.lastEvent).not.toBeNull()
+    // A delivery for a repository that is not the forward's is not believed.
+    hooks.deliver('js2264/chromokit', { pull_request: {}, repository: { full_name: 'someone/else' } })
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(github.counts.pullsPolls).toBe(polls + 1)
+    // Asked for none: every forward stops.
+    engine.configure({ webhooks: 0 })
+    expect(hooks.watched.at(-1)).toEqual([])
+    expect(engine.snapshot().status.hooks.state).toBe('off')
+    engine.stop()
+  })
+
+  it('says why webhooks cannot be forwarded, and asks again on a refresh', async () => {
+    const github = fakeGitHub()
+    const hooks = fakeForwarder('gh’s webhook extension is not installed: run gh extension install cli/gh-webhook, then refresh.')
+    const engine = new GitHubEngine({ token: 't', config: config({ webhooks: 4 }), fetch: github.fetcher, hooks: hooks.forwarder })
+    engine.start()
+    await settle(engine, () => engine.snapshot().status.hooks.state === 'unavailable')
+    expect(engine.snapshot().status.hooks.message).toMatch(/gh extension install cli\/gh-webhook/)
+    expect(hooks.watched.every((keys) => keys.length === 0)).toBe(true)
     engine.stop()
   })
 })

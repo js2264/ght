@@ -72,7 +72,8 @@ export class App {
   private readonly board: Board
   private readonly drawer: Drawer
   private readonly columns: { left1: SidePanel; left2: SidePanel; right3: SidePanel; right4: SidePanel }
-  private readonly status = new StatusBar()
+  // First of the window's key handlers: Escape closes its panel before it closes the drawer or lets go of the selection.
+  private readonly status = new StatusBar({ onPick: (key) => this.board.select(key, true) })
   private readonly theme = new ThemeToggle()
   private readonly viewButtons = new Map<View, HTMLButtonElement>()
   private snapshot: Snapshot
@@ -384,6 +385,8 @@ export class App {
       column(this.columns.left2, 'left-2'),
       column(this.columns.right3, 'right-3'),
       column(this.columns.right4, 'right-4'),
+      { id: 'inbox', title: 'Inbox', hint: 'your unread notifications', group: 'Panels', keys: KEYS.inbox, icon: 'inbox', state: this.status.sheet === 'inbox' ? 'open' : 'closed', run: () => this.status.toggle('inbox') },
+      { id: 'feed', title: 'Activity', hint: 'what happened on the board lately', group: 'Panels', keys: KEYS.feed, icon: 'activity', state: this.status.sheet === 'feed' ? 'open' : 'closed', run: () => this.status.toggle('feed') },
       { id: 'find', title: 'Filter the cards', group: 'Board', keys: KEYS.find, icon: 'search', run: () => this.board.focusFind() },
       { id: 'next', title: 'Next card', group: 'Board', keys: KEYS.next, icon: 'chevron-down', run: () => this.board.move(1) },
       { id: 'previous', title: 'Previous card', group: 'Board', keys: KEYS.previous, icon: 'chevron-up', run: () => this.board.move(-1) },

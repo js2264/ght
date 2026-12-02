@@ -8,8 +8,8 @@
  * that says less, never a card that throws.
  */
 
-import type { Branch, Commit, Label, Person, Pull, Release, Repo, RepoInfo, ReviewState, Run, Workflow } from '../model'
-import { NOBODY, repoKey } from '../model'
+import type { Branch, Commit, Label, Notice, NoticeKind, NoticeReason, Person, Pull, Release, Repo, RepoInfo, ReviewState, Run, Workflow } from '../model'
+import { NOBODY, REPO_KEY, repoKey } from '../model'
 import { detectPackages } from './packages'
 import { rollupState, runState } from './states'
 
@@ -80,6 +80,8 @@ export function restRepo(value: unknown): Repo | null {
     pushedAt: str(repo['pushed_at']),
     language: str(repo['language']) || null,
     stars: int(repo['stargazers_count']),
+    // Only a list asked for with a token says it: `permissions` is yours on this repository.
+    admin: obj(repo['permissions'])['admin'] === true,
   }
 }
 
@@ -411,4 +413,94 @@ export function graphInfo(data: unknown, repo: Repo): RepoInfo {
     packages: detectPackages({ pyproject: blob(node['pyproject']), setupCfg: blob(node['setupCfg']), setupPy: blob(node['setupPy']), description: blob(node['rDescription']) }, repo),
     pushedAt: repo.pushedAt,
   }
+}
+
+// ---- the inbox -------------------------------------------------------------------
+
+const KINDS: Record<string, NoticeKind> = {
+  PullRequest: 'pull',
+  Issue: 'issue',
+  Release: 'release',
+  Commit: 'commit',
+  Discussion: 'discussion',
+  CheckSuite: 'run',
+  WorkflowRun: 'run',
+  RepositoryVulnerabilityAlert: 'alert',
+  RepositoryDependabotAlertsThread: 'alert',
+  RepositoryAdvisory: 'alert',
+  SecurityAdvisory: 'alert',
+}
+
+const REASONS: Record<string, NoticeReason> = {
+  review_requested: 'review',
+  mention: 'mention',
+  team_mention: 'team',
+  assign: 'assign',
+  author: 'author',
+  comment: 'comment',
+  state_change: 'state',
+  ci_activity: 'ci',
+  subscribed: 'subscribed',
+  manual: 'manual',
+  invitation: 'invitation',
+  security_alert: 'security',
+  security_advisory_credit: 'security',
+  approval_requested: 'approval',
+}
+
+/** Where a thread whose URL cannot be rebuilt is found: the list it is in. */
+const PLACES: Partial<Record<NoticeKind, string>> = { run: 'actions', discussion: 'discussions', alert: 'security', release: 'releases' }
+
+/** A thread's subject, as the API names it: `…/repos/o/r/pulls/12`. */
+const API_SUBJECT = /^https:\/\/api\.github\.com\/repos\/[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+\/(pulls|issues|commits|releases)\/([A-Za-z0-9]+)$/
+/** A thread's latest comment: one on the conversation, or one on the code of a pull request. */
+const API_COMMENT = /^https:\/\/api\.github\.com\/repos\/[A-Za-z0-9-]+\/[A-Za-z0-9_.-]+\/(issues|pulls)\/comments\/(\d+)$/
+
+/**
+ * One notification thread from REST (`/notifications`), or `null` for one
+ * that names no repository. The API gives its subject as an API URL; the page
+ * wants GitHub's own, so it is rebuilt — at the latest comment when there is
+ * one, since that is what the notification is news of. A release's or a
+ * run's URL cannot be rebuilt without asking, so it goes to the list of them.
+ */
+export function restNotice(value: unknown): Notice | null {
+  const thread = obj(value)
+  const key = str(obj(thread['repository'])['full_name'])
+  const id = str(thread['id'])
+  if (!REPO_KEY.test(key) || !/^\d+$/.test(id)) return null
+  const subject = obj(thread['subject'])
+  const kind = KINDS[str(subject['type'])] ?? 'other'
+  const base = `https://github.com/${key}`
+  const place = PLACES[kind]
+  let url = place === undefined ? base : `${base}/${place}`
+  let number: number | null = null
+  const at = API_SUBJECT.exec(str(subject['url']))
+  if (at !== null) {
+    const what = at[1] ?? ''
+    const ref = at[2] ?? ''
+    if ((what === 'pulls' || what === 'issues') && /^\d+$/.test(ref)) {
+      number = Number(ref)
+      url = `${base}/${what === 'pulls' ? 'pull' : 'issues'}/${ref}`
+    } else if (what === 'commits' && /^[0-9a-f]{7,64}$/.test(ref)) url = `${base}/commit/${ref}`
+  }
+  const comment = API_COMMENT.exec(str(subject['latest_comment_url']))
+  if (comment !== null && number !== null) url += comment[1] === 'pulls' ? `#discussion_r${comment[2]}` : `#issuecomment-${comment[2]}`
+  return {
+    id,
+    repo: key,
+    kind,
+    reason: REASONS[str(thread['reason'])] ?? 'other',
+    title: str(subject['title']).trim() || 'untitled',
+    url,
+    number,
+    updatedAt: str(thread['updated_at']),
+  }
+}
+
+/** `/notifications`, newest first. */
+export function restNotices(value: unknown): Notice[] {
+  return list(value)
+    .map(restNotice)
+    .filter((notice): notice is Notice => notice !== null)
+    .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0))
 }

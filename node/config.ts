@@ -14,6 +14,9 @@
  *     # Repositories to leave out.
  *     exclude:
  *       - js2264/old-thing
+ *     # How many of the repositories you administer have their webhooks
+ *     # forwarded, the most recently active first (SPECS §3.7); 0: none.
+ *     webhooks: 6
  *
  *     # The board, as you arranged it in the app (SPECS §5.5).
  *     board:
@@ -44,6 +47,7 @@ import { isMap, parse, parseDocument, stringify } from 'yaml'
 import type { Layout } from '../src/model'
 import type { Config } from '../src/engine/sync'
 import { parseRepoKey } from '../src/engine/sync'
+import { MAX_HOOKS } from '../src/engine/hooks'
 import { normalizeLayout } from '../src/layout'
 
 export function configPath(): string {
@@ -67,10 +71,12 @@ export function parseConfig(text: string): Config {
   }
   const record = typeof raw === 'object' && raw !== null ? (raw as Record<string, unknown>) : {}
   const keys = (value: unknown): string[] => names(value).map(parseRepoKey).filter((key): key is string => key !== null)
+  const webhooks = record['webhooks']
   return {
     owners: names(record['owners']).filter((owner) => /^[A-Za-z0-9-]+$/.test(owner)),
     include: keys(record['include']),
     exclude: keys(record['exclude']),
+    webhooks: typeof webhooks === 'number' && Number.isInteger(webhooks) ? Math.min(MAX_HOOKS, Math.max(0, webhooks)) : 0,
   }
 }
 
@@ -114,6 +120,11 @@ export function configText(config: Config, layout?: Layout): string {
     '# Repositories to leave out, by owner/name.',
     `exclude:${list(config.exclude)}`,
     '',
+    '# How many of the repositories you administer have their events forwarded',
+    '# to ght as they happen, the most recently active first, through',
+    '# `gh webhook forward` (gh extension install cli/gh-webhook). 0: none.',
+    `webhooks: ${config.webhooks ?? 0}`,
+    '',
     ...(layout === undefined
       ? []
       : [
@@ -155,6 +166,8 @@ export function updateConfigText(text: string, config: Config, layout: Layout): 
   doc.set('owners', config.owners)
   doc.set('include', config.include)
   doc.set('exclude', config.exclude)
+  // Written once it is asked for, so a file that never mentioned it stays as it was.
+  if (doc.has('webhooks') || (config.webhooks ?? 0) !== 0) doc.set('webhooks', config.webhooks ?? 0)
   doc.set('board', boardRecord(layout))
   return doc.toString()
 }

@@ -20,21 +20,24 @@ and CHANGELOG.md's Unreleased list, in the same commit (CLAUDE.md).
 4. **chromokit's look and rules.** Every colour is a `--cx-*` token and means one thing; a state is
    never colour alone; nothing on screen is under 11 px (§10, `test/sizes.test.ts`).
 5. **Links out, not a client.** ght shows where things are and sends the reader to GitHub to act.
-   The few actions step 5 adds (§11) are confirmed and done through the same engine.
+   The few actions step 5 adds (§11) are confirmed and done through the same engine. Forwarding
+   webhooks (§3.7), once the configuration asks for it, puts a webhook on each repository forwarded,
+   through gh, for as long as ght runs.
 6. **Nothing names its owner in code.** Which owners are tracked is configuration (§3.4); the code
    would track anybody's.
 
 ## 2. Sources
 
 What the views draw is a `Snapshot` (`src/model.ts`): the engine's status, a `RepoState` per
-repository, the two queues, the board as the reader arranged it (§5.5), and the selected
-repository's history (§3.6). After the first snapshot, changes arrive one at a time — a
-repository's state replaced whole, a repository dropped, the queues, the status, the arrangement,
-the history — and the page applies them to its copy
+repository, the two queues, the board as the reader arranged it (§5.5), the selected
+repository's history (§3.6), and your inbox (§6.3). After the first snapshot, changes arrive one at
+a time — a repository's state replaced whole, a repository dropped, the queues, the status, the
+arrangement, the history, the inbox — and the page applies them to its copy
 (`src/engine/client.ts`). The views cannot tell where the data came from.
 
 The page sends back three things: a refresh, the selection (§3.3), and a change to the
-configuration (§3.4) — the arrangement, the owners, the repositories included and left out — which
+configuration (§3.4) — the arrangement, the owners, the repositories included and left out, how
+many have their webhooks forwarded — which
 the engine checks as it checks the file, keeps, and sends to every page as a change. The page draws
 its own arrangement at once, without waiting for the answer.
 
@@ -60,7 +63,11 @@ owners and repositories are fixed. Its repositories' facts, packages and histori
 a history agrees with its card — the default branch's newest commits, each branch forked as far
 back as it is behind, each open pull request at its branch's head — with a published site's
 `gh-pages` here and Bioconductor's `RELEASE_*` branches there, hidden by the same rule as on the
-desktop.
+desktop. Its inbox is made up on the same repositories and agrees with the board — the reviews
+asked of you are the queue's, a workflow that fails on a default branch arrives in it, Dependabot's
+new pull requests too, and now and then one is read and leaves (`src/demo/inbox.ts`); its webhooks
+are said to be live on the repositories of yours that moved last, and the panel says it is a
+sample. Its activity feed is read off its board like the desktop's (§6.3).
 
 `?still` stops the simulation and `?now=<ISO>` fixes the clock, so a picture comes out the same
 twice (`scripts/ui-gallery.mjs`).
@@ -95,14 +102,18 @@ What each part polls:
 | runs | `/repos/{o}/{r}/actions/runs` | — the list is the data |
 | jobs | `/repos/{o}/{r}/actions/runs/{id}/jobs`, for a running run | — |
 | workflows | `/repos/{o}/{r}/actions/workflows` | — |
-| info | — | GraphQL, once the repository was pushed to since it was last read (discovery's list carries `pushed_at`): its topics, licence, languages, counts, latest release, and the files that name its packages (§3.5) |
+| info | — | GraphQL, once the repository was pushed to since it was last read (discovery's list carries `pushed_at`), or a webhook said a release or a tag moved (§3.7): its topics, licence, languages, counts, latest release, and the files that name its packages (§3.5) |
 
 A run that starts or finishes marks its repository's commits and pull requests stale, because their
 check rollups moved with it; a detail that failed to be read stays owed, so a following free 304
 does not hide it. Every response's rate headers keep the budget current without asking.
 
 Discovery lists each owner's repositories every ten minutes; the queues (§5.2) are two searches
-every two minutes. Four requests run at once at most; a repository's info is read with what that
+every two minutes. **The inbox** (§6.3) is `/notifications` — your unread notifications, the fifty
+newest, conditional like every other poll — once a minute, or as much less often as GitHub's
+`X-Poll-Interval` asks. GitHub shows notifications only to an OAuth token with the `notifications`
+or `repo` scope, which is what `gh auth login` gives; a fine-grained token or an app's is refused,
+and the inbox says why and is asked again ten minutes later, while the rest stays live. Four requests run at once at most; a repository's info is read with what that
 leaves, after the parts above.
 
 ### 3.3 The cadence
@@ -133,6 +144,7 @@ include:       # more repositories, from owners not tracked whole
   - Bioconductor/Contributions
 exclude:       # repositories left out
   - js2264/old-thing
+webhooks: 6    # how many of the repositories you administer have their events forwarded (§3.7); 0: none
 ```
 
 Below them, the board as arranged in the app (§5.5), which ght writes and a person may edit:
@@ -154,8 +166,9 @@ board:
 
 Written the first time ght runs, with the signed-in login alone, and again whenever the app changes
 it — a drag, a metarepo, a repository put on or off the board, a branch of a history shown or
-hidden, **Settings** (`,`): the owners, the repositories included and left out, the months, the
-branches hidden by default. The app changes its own keys **in place**: a
+hidden, **Settings** (`,`): the owners, the repositories included and left out, the webhooks, the
+months, the branches hidden by default. `webhooks` is written once it is asked for, so a file
+that never named it stays without it. The app changes its own keys **in place**: a
 comment written in the file and a key ght does not know stay where they were. A burst of changes —
 a drag of five cards — is one write, through a temporary file, so a crash never leaves half a file.
 Whatever comes from a page is checked as the file is: an owner is a GitHub login, a repository is
@@ -225,6 +238,38 @@ ght's cache directory (`~/Library/Caches/ght/history` on a Mac, `$XDG_CACHE_HOME
 - **What the page sees.** The history as plain data (`Graph`, `src/model.ts`): `cloning` with how
   far, `fetching` with the commits already read, `ready`, or `failed` and `unavailable` with why;
   the commits drawn, and every branch, drawn or not, and why.
+
+### 3.7 Webhooks
+
+Polling hears of a change at the next poll: within seconds while a workflow runs, up to half an
+hour for a quiet repository. GitHub tells a **webhook** at once, and where you **administer** a
+repository (discovery's list says so: `permissions.admin`), gh's webhook extension —
+`gh webhook forward`, installed with `gh extension install cli/gh-webhook` — can bring its webhooks
+to ght (`node/hooks.ts`).
+
+- **Which.** None until the configuration says how many (`webhooks`, §3.4; **Settings** → *instant
+  updates*; twenty at most): then the repositories you administer that are on the board and not
+  archived, the most recently active first, chosen again after each discovery and whenever the
+  board or the number changes.
+- **How.** One `gh webhook forward --repo=<owner/name> --events=…` per repository, with ght's token
+  in its environment (never on its command line) — `push`, `create`, `delete`, `pull_request` and
+  its reviews and comments, `issue_comment`, `workflow_run`, `workflow_job`, `check_suite`,
+  `status`, `release`. Given no `--url`, the extension writes each payload to its standard output,
+  so ght opens no port and runs no server: the payloads come up the pipe from the process ght
+  started. The extension puts a webhook on the repository while it runs; each forward runs in a
+  process group of its own, stopped with gh and the extension together when ght quits or lets the
+  repository go. One that stops by itself — the forwarding service gone, *you do not have access to
+  this feature* — says why, and is started again after half a minute, then longer, up to every
+  half hour.
+- **What a delivery does.** It names the parts to poll **now** (`src/engine/hooks.ts`): a push the
+  branches; a pull request, a review or a comment on one the pull requests; a run or a job the runs;
+  a check suite or a status the branches and the pull requests; a release or a tag the info. What
+  only the detail holds — a review decision, a commit's checks — is read even if the list answers
+  304. A delivery never replaces a poll: the poll, conditional as ever, reads what changed, so a
+  dropped event costs only the wait for the next poll, and nothing on screen comes from a payload.
+  A payload for another repository than the forward's is not believed.
+- **Where it cannot be done** — no `gh`, no extension — the status bar says so and how to fix it,
+  and a refresh asks again.
 
 ## 4. Repositories
 
@@ -383,9 +428,33 @@ A row that names a repository selects it and brings its card into view; its link
 
 ### 6.3 The status bar
 
-One line: where the data comes from and whether it is live, when it last synced; then what is
-running, what is failing, the open pull requests, the repositories, the API budget and the build.
-Each item opens a panel on hover with the rest. Step 4 adds the inbox and the activity feed.
+One line: where the data comes from and whether it is live, when it last synced, and the newest
+thing that happened on the board; then your inbox, what is running, what is failing, the open pull
+requests, the repositories, the webhooks, the API budget and the build — the build, then the
+repositories and the open pull requests, then the budget and the webhooks giving way on a narrower
+window, so that the newest thing keeps its room. A number's item
+opens a panel on hover with the rest. Two are lists to work through, and open a panel that stays
+— on a click, or a key — until Escape, a click elsewhere or the same key again
+(`src/ui/sheets.ts`):
+
+- **The inbox** (`n`): your unread notifications, newest first, anywhere on GitHub — each its
+  title, where GitHub shows it (a pull request or an issue at its latest comment, a commit; a
+  release or a run at their list), its repository, its number, and why you were told in words
+  (*review requested*, *mentioned*, *assigned*, *your thread*, *your run*, *watching*…), a review
+  asked of you in the accent, as what can be acted on. The item counts them. Reading one on GitHub
+  marks it read, and it leaves at the next poll; marking from here is step 5's.
+- **The activity feed** (`f`): what happened on the board in the last seven days, newest first,
+  under its day, read off what the engine already holds — so it costs no request, and says
+  nothing a card does not (`src/feed.ts`): a push, a run of one person's commits on one branch,
+  with its newest commit's checks; a pull request opened, merged or closed; a workflow that failed,
+  or passes again after failing (a pass is otherwise on its push's ring), the workflows of one
+  commit as one; the latest release; a version a registry published. What is off the board is out
+  of it, and so are the branches the history hides by default (§3.6). The item is a ticker of the
+  newest.
+- **The webhooks** (*instant*): how many forwards are live out of how many were asked, and on hover
+  each repository, its state and its last event, or why webhooks cannot be forwarded here (§3.7).
+
+A repository named in either panel selects it when ght tracks it; every title is a link to GitHub.
 
 ### 6.4 Words and keys
 
@@ -410,10 +479,12 @@ text, an animation running. The toolbar is built once; only what changed in it i
 | --- | --- |
 | `c` `p` `a` | commits, pull requests, Actions |
 | `\` | the repository drawer |
+| `n` | the inbox (§6.3) |
+| `f` | the activity feed |
 | `1` `2` `3` `4` | fold or open a column |
 | `j` `k` | the next or previous card (a metarepo, then its cards) |
 | `Shift+J` `Shift+K` | move the selected card or metarepo one place later or earlier (§5.5) |
-| `Esc` | close the drawer; with it closed, let go of the selection |
+| `Esc` | close the status bar's panel; then the drawer; with both closed, let go of the selection |
 | `o` | the selected repository on GitHub |
 | `/` | the filter box |
 | `r` | ask GitHub about everything now |
@@ -484,11 +555,12 @@ One pull request per step, in this order:
    choosing what is on the board, the configuration written from the app — Triage and Health in
    columns 1 and 2, the recently closed pull requests, updates patched in place, and the engine's
    GraphQL checked against GitHub's schema in CI.
-3. **This one**: column 3 as the full commit graph, from a history-only clone the engine keeps
-   (§3.6); column 4 with everything GitHub, PyPI, Bioconductor and bioconda say (§3.5); Triage told
-   of failing Bioconductor builds and of releases not yet published.
-4. The status bar's inbox (notifications) and activity feed; webhook forwarding (`gh webhook
-   forward`) for instant updates where you administer the repository.
+3. Done: column 3 as the full commit graph, from a history-only clone the engine keeps (§3.6);
+   column 4 with everything GitHub, PyPI, Bioconductor and bioconda say (§3.5); Triage told of
+   failing Bioconductor builds and of releases not yet published.
+4. **This one**: the status bar's inbox (your notifications, §6.3) and activity feed; webhook
+   forwarding (`gh webhook forward`, §3.7) for instant updates where you administer the
+   repository.
 5. The Issues and Releases views (their keys decided then: `r` is already refresh), and the
    actions: re-run failed jobs, cancel a run, start a manual workflow, mark notifications read,
    approve and merge — each confirmed.

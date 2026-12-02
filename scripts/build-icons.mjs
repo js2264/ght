@@ -107,6 +107,11 @@ const LUCIDE = [
   'hard-drive',
   'download',
   'loader-circle',
+  // step 4: the inbox, the activity feed, webhooks
+  'git-pull-request-closed',
+  'shield-exclamation-point',
+  'messages-square',
+  'webhook',
 ]
 
 /** Brand marks, from Simple Icons, drawn filled. */
