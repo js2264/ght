@@ -76,7 +76,8 @@ function buildMenu(): Menu {
     { role: 'editMenu' },
     {
       label: 'View',
-      submenu: [{ role: 'reload' }, { role: 'togglefullscreen' }, { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }],
+      // ⌘R is the page's own refresh (ask GitHub now) and ⌘T its theme: reloading the window moves to ⇧⌘R.
+      submenu: [{ role: 'reload', accelerator: 'Shift+CmdOrCtrl+R' }, { role: 'togglefullscreen' }, { type: 'separator' }, { role: 'resetZoom' }, { role: 'zoomIn' }, { role: 'zoomOut' }],
     },
     { role: 'windowMenu' },
     { role: 'help', submenu: [{ label: 'ght on GitHub', click: () => void shell.openExternal('https://github.com/js2264/ght') }] },

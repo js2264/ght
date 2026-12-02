@@ -1926,6 +1926,144 @@ a.card-chip:hover {
   margin-top: 0.5rem;
 }
 
+/* ---- issues and releases (SPECS §5.6, §5.7) ------------------------------------ */
+
+.issue-mark {
+  display: inline-flex;
+  color: var(--cx-text-faint);
+}
+
+/* Open is what can be acted on; closed says its word beside its mark. */
+.issue-mark.is-open {
+  color: var(--cx-accent);
+}
+
+.fact.assignee {
+  max-width: 9rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.release-latest {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.3rem 0.5rem;
+  min-width: 0;
+}
+
+.release-mark {
+  align-self: center;
+  color: var(--cx-text-dim);
+}
+
+.release-tag {
+  color: var(--cx-text);
+  font-family: var(--cx-mono);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.release-tag:hover {
+  color: var(--cx-accent);
+  text-decoration: underline;
+}
+
+.release-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--cx-text-dim);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.release-latest .row-time {
+  margin-left: auto;
+}
+
+.release-since,
+.release-draft {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0.35rem 0 0;
+  color: var(--cx-text-dim);
+  font-size: var(--cx-step--1);
+}
+
+.release-since.has-commits {
+  color: var(--cx-text);
+}
+
+.release-packages {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0.55rem 0 0;
+  padding: 0.45rem 0 0;
+  border-top: 1px dashed var(--cx-border);
+  list-style: none;
+}
+
+.release-package {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  font-size: var(--cx-step--1);
+}
+
+.release-registry {
+  min-width: 6.5rem;
+  color: var(--cx-text-dim);
+}
+
+.release-version {
+  font-family: var(--cx-mono);
+  text-decoration: none;
+}
+
+.release-version:hover {
+  color: var(--cx-accent);
+  text-decoration: underline;
+}
+
+.release-devel {
+  color: var(--cx-text-dim);
+  font-family: var(--cx-mono);
+  font-size: var(--cx-step--2);
+}
+
+/* A registry behind GitHub's latest release: the warning's colour, and its word. */
+.release-behind {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  color: var(--cx-warn);
+  font-size: var(--cx-step--2);
+}
+
+.release-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.release-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  font-size: var(--cx-step--1);
+}
+
+.release-row .row-time {
+  margin-left: auto;
+}
+
 /* The registries a view is narrowed to: several can be lit at once (SPECS §5.4). */
 .registry-switch button {
   display: inline-flex;

@@ -238,12 +238,56 @@ describe('the window', () => {
     expect(document.querySelector('[data-morph="toggle-open"]')?.getAttribute('aria-pressed')).toBe('true')
   })
 
-  it('turns the refresh mark on r and on its button', () => {
+  it('turns the refresh mark on ⌘R (Ctrl+R here) and on its button; r is the issues', () => {
     mount()
     const button = document.querySelector<HTMLButtonElement>('.view-refresh')
     expect(button?.classList.contains('is-spinning')).toBe(false)
-    press('r')
+    const chord = new KeyboardEvent('keydown', { key: 'r', code: 'KeyR', ctrlKey: true, bubbles: true, cancelable: true })
+    window.dispatchEvent(chord)
     expect(button?.classList.contains('is-spinning')).toBe(true)
+    // Taken from the browser, which would reload the page.
+    expect(chord.defaultPrevented).toBe(true)
+    press('r', 'KeyR')
+    expect(document.querySelector('.view-title-text')?.textContent).toBe('Issues')
+    press('t', 'KeyT')
+    expect(document.querySelector('.view-title-text')?.textContent).toBe('Releases')
+    expect(window.location.hash).toBe('#releases')
+  })
+
+  it('lists each repository’s open issues, and the recently closed greyed with their word', async () => {
+    const { engine } = mount()
+    press('r', 'KeyR')
+    await frame()
+    const withIssues = engine.snapshot().repos.filter((state) => state.issues.length > 0)
+    expect(withIssues.length).toBeGreaterThan(0)
+    const first = withIssues[0]!
+    const rows = card(first.repo.key)?.querySelectorAll('.issue-row:not(.is-closed)') ?? []
+    expect(rows.length).toBe(Math.min(6, first.issues.length))
+    for (const anchor of document.querySelectorAll<HTMLAnchorElement>('.issue-row .pull-title')) expect(anchor.href).toMatch(/^https:\/\/github\.com\/[^/]+\/[^/]+\/issues\/\d+$/)
+    const closed = document.querySelector('.issue-row.is-closed .pill-closed')?.textContent
+    expect(['completed', 'not planned', 'duplicate']).toContain(closed)
+    // Only open: the closed ones go.
+    document.querySelector<HTMLButtonElement>('[data-morph="toggle-open"]')?.click()
+    await frame()
+    expect(document.querySelector('.issue-row.is-closed')).toBeNull()
+  })
+
+  it('says each repository’s latest release, the commits since, and the registries behind it', async () => {
+    const { engine } = mount()
+    press('t', 'KeyT')
+    await frame()
+    const released = engine.snapshot().repos.find((state) => state.releases.length > 0 && (state.unreleased?.commits ?? 0) > 0)
+    expect(released).toBeDefined()
+    const node = card(released!.repo.key)
+    expect(node?.querySelector('.release-latest .release-tag')?.textContent).toBe(released!.releases[0]!.tag)
+    expect(node?.querySelector('.release-since.has-commits a')?.textContent).toMatch(/^\d+ commits? on /)
+    // Unreleased commits only: what has nothing since its release goes.
+    document.querySelector<HTMLButtonElement>('[data-morph="toggle-unreleased"]')?.click()
+    await frame()
+    for (const each of document.querySelectorAll<HTMLElement>('.board .repo-card[data-key]:not(.meta-card)')) {
+      const state = engine.snapshot().repos.find((candidate) => candidate.repo.key === each.dataset['key'])
+      expect((state?.unreleased?.commits ?? 0) > 0).toBe(true)
+    }
   })
 
   it('lists what needs you in Triage, and every repository on the board in Health', async () => {

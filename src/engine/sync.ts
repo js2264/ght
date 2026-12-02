@@ -27,7 +27,7 @@ import { NO_HOOKS, applyChange, emptySnapshot, type EngineClient } from './clien
 import { GitHub, GitHubError, type Resource } from './github'
 import type { HistoryStore } from './history'
 import { MAX_HOOKS, hookNews, type Forwarder } from './hooks'
-import { INFO_QUERY, PULLS_QUERY, REFS_QUERY, graphBranches, graphInfo, graphPulls, restJobs, restNotices, restPerson, restRepo, restRuns, restWorkflows, searchPull } from './map'
+import { INFO_QUERY, PULLS_QUERY, REFS_QUERY, UNRELEASED_QUERY, graphBranches, graphInfo, graphPulls, graphUnreleased, restIssues, restJobs, restNotices, restPerson, restReleases, restRepo, restRuns, restWorkflows, searchPull } from './map'
 import { Registries } from './registries'
 import { drawsRef, judgeBranches, maskSignature } from '../branches'
 import { budgetFactor, nextDue, tierOf, type Part } from './schedule'
@@ -71,7 +71,7 @@ const INBOX_EVERY = MINUTE
 /** An inbox GitHub would not show is asked for again this much later. */
 const INBOX_REFUSED = 10 * MINUTE
 const CONCURRENCY = 4
-const PARTS: Part[] = ['branches', 'pulls', 'runs', 'jobs', 'workflows']
+const PARTS: Part[] = ['branches', 'pulls', 'runs', 'jobs', 'workflows', 'issues', 'releases']
 const BRANCHES = 12
 const HISTORY = 10
 const HOUR = 60 * MINUTE
@@ -121,6 +121,8 @@ export class GitHubEngine implements EngineClient {
   private queuesAt = 0
   private inboxAt = 0
   private inboxEvery = INBOX_EVERY
+  /** What each repository's commits since its latest release were last counted against: the tag and the default branch's head. */
+  private readonly compared = new Map<string, string>()
   /** Repositories whose info a webhook said moved (a release, a tag): read again whether or not they were pushed to. */
   private readonly infoOwed = new Set<string>()
   /** Whether webhooks can be forwarded here: unknown until asked, then `null` or why not. */
@@ -384,6 +386,8 @@ export class GitHubEngine implements EngineClient {
       else if (part === 'runs') await this.runs(key)
       else if (part === 'jobs') await this.jobs(key)
       else if (part === 'info') await this.info(key)
+      else if (part === 'issues') await this.issues(key)
+      else if (part === 'releases') await this.releases(key)
       else await this.workflows(key)
       this.synced()
       // The info is read again on the next push, not on a clock: only a
@@ -444,20 +448,22 @@ export class GitHubEngine implements EngineClient {
     // A repository that refuses one part — Actions turned off, a branch list on
     // an empty repository — says so on its card, and is asked again on its
     // tier's clock like everything else.
-    const words = { branches: 'The branches', pulls: 'The pull requests', runs: 'The runs', jobs: 'The jobs', workflows: 'The workflows', discovery: '', queues: '', inbox: '' }[part]
+    const words = { ...PART_WORDS, discovery: '', queues: '', inbox: '' }[part]
     this.update(key, (state) => ({
       ...state,
       loaded: {
         branches: state.loaded.branches || part === 'branches',
         pulls: state.loaded.pulls || part === 'pulls',
         runs: state.loaded.runs || part === 'runs' || part === 'workflows',
+        issues: state.loaded.issues || part === 'issues',
+        releases: state.loaded.releases || part === 'releases',
       },
       problems: [...state.problems.filter((line) => !line.startsWith(words)), `${words} could not be read: ${problem.message}`],
     }))
   }
 
   private clearProblem(key: string, part: Part): void {
-    const words = { branches: 'The branches', pulls: 'The pull requests', runs: 'The runs', jobs: 'The jobs', workflows: 'The workflows' }[part]
+    const words = PART_WORDS[part]
     const state = this.get(key)
     if (state === undefined || !state.problems.some((line) => line.startsWith(words))) return
     this.update(key, (current) => ({ ...current, problems: current.problems.filter((line) => !line.startsWith(words)) }))
@@ -701,6 +707,9 @@ export class GitHubEngine implements EngineClient {
     }))
     // The branches moved: the selected repository's history is fetched again.
     if (key === this.focused && state.loaded.branches) this.followGraph(false)
+    // The default branch moved: what it holds since the latest release is counted again.
+    const head = (list: typeof branches): string | undefined => list.find((branch) => branch.name === state.repo.defaultBranch)?.sha
+    if (state.loaded.releases && head(branches) !== head(state.branches)) this.last.set(id(key, 'releases'), 0)
   }
 
   private async pulls(key: string): Promise<void> {
@@ -717,6 +726,58 @@ export class GitHubEngine implements EngineClient {
     this.update(key, (current) => ({ ...current, pulls: open, closed, loaded: { ...current.loaded, pulls: true } }))
     // A pull request opened or closed: its head joins or leaves the history.
     if (key === this.focused && state.loaded.pulls && heads(open) !== heads(state.pulls)) this.followGraph(false)
+  }
+
+  /**
+   * Open issues, and the few closed most recently (SPECS §5.6): two
+   * conditional lists, free when nothing moved. GitHub lists pull requests as
+   * issues too; they are left out. A repository with issues turned off has
+   * none, which is a state, not a fault.
+   */
+  private async issues(key: string): Promise<void> {
+    const state = this.get(key)
+    if (state === undefined) return
+    let open: { data: unknown; changed: boolean }
+    let closed: { data: unknown; changed: boolean }
+    try {
+      open = await this.github.get<unknown>(`/repos/${key}/issues?state=open&per_page=50&sort=updated&direction=desc`)
+      closed = await this.github.get<unknown>(`/repos/${key}/issues?state=closed&per_page=10&sort=updated&direction=desc`)
+    } catch (error) {
+      if (error instanceof GitHubError && (error.status === 410 || error.status === 404)) {
+        this.update(key, (current) => ({ ...current, issues: [], closedIssues: [], loaded: { ...current.loaded, issues: true } }))
+        return
+      }
+      throw error
+    }
+    if (!open.changed && !closed.changed && state.loaded.issues) return
+    this.update(key, (current) => ({ ...current, issues: restIssues(open.data, key), closedIssues: restIssues(closed.data, key).slice(0, 6), loaded: { ...current.loaded, issues: true } }))
+  }
+
+  /**
+   * The latest releases, conditional like every list (SPECS §5.7); and what
+   * the default branch holds since the latest published one — one small
+   * GraphQL comparison, sent again only when that release or the branch's
+   * head moved.
+   */
+  private async releases(key: string): Promise<void> {
+    const state = this.get(key)
+    if (state === undefined) return
+    const answer = await this.github.get<unknown>(`/repos/${key}/releases?per_page=6`)
+    const releases = answer.changed || !state.loaded.releases ? restReleases(answer.data, state.repo.url) : state.releases
+    const latest = releases.find((release) => !release.draft && !release.prerelease) ?? releases.find((release) => !release.draft) ?? null
+    let unreleased = state.unreleased
+    if (latest === null) unreleased = null
+    else {
+      const head = this.get(key)?.branches.find((branch) => branch.name === state.repo.defaultBranch)?.sha ?? ''
+      const mark = `${latest.tag}@${head}`
+      if (this.compared.get(key) !== mark) {
+        const [owner, name] = key.split('/')
+        unreleased = graphUnreleased(await this.github.graphql<unknown>(UNRELEASED_QUERY, { owner, name, tag: `refs/tags/${latest.tag}`, head: state.repo.defaultBranch }), state.repo.url, latest.tag, state.repo.defaultBranch)
+        this.compared.set(key, mark)
+      }
+    }
+    if (!answer.changed && state.loaded.releases && JSON.stringify(unreleased) === JSON.stringify(state.unreleased)) return
+    this.update(key, (current) => ({ ...current, releases, unreleased, loaded: { ...current.loaded, releases: true } }))
   }
 
   /** What GitHub says beyond the activity, and which packages the files name (SPECS §3.2, §3.5). */
@@ -911,4 +972,15 @@ export function parseRepoKey(text: string): string | null {
 function hookLimit(config: Config): number {
   const limit = config.webhooks ?? 0
   return Number.isInteger(limit) ? Math.min(MAX_HOOKS, Math.max(0, limit)) : 0
+}
+
+/** How a card says which part could not be read. */
+const PART_WORDS: Record<Part, string> = {
+  branches: 'The branches',
+  pulls: 'The pull requests',
+  runs: 'The runs',
+  jobs: 'The jobs',
+  workflows: 'The workflows',
+  issues: 'The issues',
+  releases: 'The releases',
 }

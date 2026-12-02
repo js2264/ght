@@ -8,7 +8,7 @@
  * that says less, never a card that throws.
  */
 
-import type { Branch, Commit, Label, Notice, NoticeKind, NoticeReason, Person, Pull, Release, Repo, RepoInfo, ReviewState, Run, Workflow } from '../model'
+import type { Branch, Commit, Issue, Label, Notice, NoticeKind, NoticeReason, Person, Pull, Release, Repo, RepoInfo, ReviewState, Run, Unreleased, Workflow } from '../model'
 import { NOBODY, REPO_KEY, repoKey } from '../model'
 import { detectPackages } from './packages'
 import { rollupState, runState } from './states'
@@ -386,7 +386,7 @@ export function graphInfo(data: unknown, repo: Repo): RepoInfo {
   const release: Release | null =
     latest === undefined
       ? null
-      : { tag: str(latest['tagName']), name: str(latest['name']) || str(latest['tagName']), publishedAt: str(latest['publishedAt']), url: str(latest['url']), prerelease: latest['isPrerelease'] === true }
+      : { tag: str(latest['tagName']), name: str(latest['name']) || str(latest['tagName']), publishedAt: str(latest['publishedAt']), url: str(latest['url']), prerelease: latest['isPrerelease'] === true, draft: false }
   const history = obj(obj(obj(node['defaultBranchRef'])['target'])['history'])
   return {
     homepage: str(node['homepageUrl']) || null,
@@ -503,4 +503,89 @@ export function restNotices(value: unknown): Notice[] {
     .map(restNotice)
     .filter((notice): notice is Notice => notice !== null)
     .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : a.updatedAt > b.updatedAt ? -1 : 0))
+}
+
+// ---- issues and releases (SPECS §5.6, §5.7) ------------------------------------------
+
+function restLabels(value: unknown): Label[] {
+  return list(value)
+    .map(obj)
+    .map((label) => ({ name: str(label['name']), color: /^[0-9a-f]{6}$/i.test(str(label['color'])) ? str(label['color']) : '888888' }))
+    .filter((label) => label.name !== '')
+}
+
+/** An issue from REST, or `null` for a pull request: GitHub lists both as issues. */
+export function restIssue(value: unknown, key: string): Issue | null {
+  const issue = obj(value)
+  if (issue['pull_request'] !== undefined && issue['pull_request'] !== null) return null
+  const number = int(issue['number'], -1)
+  if (number < 1) return null
+  const reason = str(issue['state_reason'])
+  const closed = str(issue['state']) === 'closed'
+  return {
+    repo: key,
+    number,
+    title: str(issue['title']).trim() || 'untitled',
+    url: `https://github.com/${key}/issues/${number}`,
+    author: restPerson(issue['user']),
+    state: closed ? 'closed' : 'open',
+    reason: !closed ? null : reason === 'not_planned' ? 'not_planned' : reason === 'duplicate' ? 'duplicate' : 'completed',
+    createdAt: str(issue['created_at']),
+    updatedAt: str(issue['updated_at']),
+    closedAt: closed ? str(issue['closed_at']) || null : null,
+    comments: int(issue['comments']),
+    labels: restLabels(issue['labels']),
+    assignees: list(issue['assignees']).map(restPerson).filter((person) => person.login !== null),
+  }
+}
+
+/** `/repos/{o}/{r}/issues`, the pull requests left out. */
+export function restIssues(value: unknown, key: string): Issue[] {
+  return list(value)
+    .map((item) => restIssue(item, key))
+    .filter((issue): issue is Issue => issue !== null)
+}
+
+/** `/repos/{o}/{r}/releases`, newest first: a draft has no publication date, and is dated by its creation. */
+export function restReleases(value: unknown, repoUrl: string): Release[] {
+  return list(value)
+    .map(obj)
+    .map((release): Release => {
+      const tag = str(release['tag_name'])
+      const url = str(release['html_url'])
+      return {
+        tag,
+        name: str(release['name']).trim() || tag,
+        publishedAt: str(release['published_at']) || str(release['created_at']),
+        url: url.startsWith('https://github.com/') ? url : `${repoUrl}/releases`,
+        prerelease: release['prerelease'] === true,
+        draft: release['draft'] === true,
+      }
+    })
+    .filter((release) => release.tag !== '')
+    .sort((a, b) => (a.publishedAt < b.publishedAt ? 1 : a.publishedAt > b.publishedAt ? -1 : 0))
+}
+
+/**
+ * What the default branch holds since a tag: the tag's ref compared, as the
+ * base, with the default branch as the head, so `aheadBy` is the commits the
+ * branch has that the release has not. Sent only when the release or the
+ * branch moved.
+ */
+export const UNRELEASED_QUERY = /* GraphQL */ `
+  query Unreleased($owner: String!, $name: String!, $tag: String!, $head: String!) {
+    repository(owner: $owner, name: $name) {
+      ref(qualifiedName: $tag) {
+        compare(headRef: $head) { aheadBy }
+      }
+    }
+  }
+`
+
+export function graphUnreleased(data: unknown, repoUrl: string, tag: string, head: string): Unreleased | null {
+  const compare = obj(obj(obj(obj(data)['repository'])['ref'])['compare'])
+  const ahead = compare['aheadBy']
+  if (typeof ahead !== 'number' || !Number.isFinite(ahead)) return null
+  const path = (ref: string): string => encodeURIComponent(ref).replace(/%2F/gi, '/')
+  return { tag, commits: ahead, url: `${repoUrl}/compare/${path(tag)}...${path(head)}` }
 }

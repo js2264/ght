@@ -17,7 +17,7 @@ import type { EngineClient } from '../engine/client'
 import type { Change, ConfigPatch, Layout, RepoState, Snapshot } from '../model'
 import { dissolve, fold, group, isMetaKey, join, leave, members, metaName, metarepoOf } from '../layout'
 import { Board } from '../ui/board/Board'
-import type { View } from '../ui/board/filters'
+import { VIEWS as VIEW_NAMES, type View } from '../ui/board/filters'
 import { KEYS, type Command } from '../ui/commands'
 import { HEALTH_SORT_KEY, healthColumn, metaColumn, metaTreeColumn, readHealthSort, treeColumn, triageColumn, type HealthSort } from '../ui/columns'
 import { repositoryColumn } from '../ui/repository'
@@ -39,6 +39,8 @@ const VIEWS: Array<{ view: View; title: string; short: string; icon: IconName; k
   { view: 'commits', title: 'Commits', short: 'Commits', icon: 'git-commit-horizontal', keys: KEYS.commits },
   { view: 'pulls', title: 'Pull requests', short: 'PRs', icon: 'git-pull-request', keys: KEYS.pulls },
   { view: 'actions', title: 'Actions', short: 'Actions', icon: 'circle-play', keys: KEYS.actions },
+  { view: 'issues', title: 'Issues', short: 'Issues', icon: 'circle-dot', keys: KEYS.issues },
+  { view: 'releases', title: 'Releases', short: 'Releases', icon: 'tag', keys: KEYS.releases },
 ]
 
 /** One segment of the hash, read back; a segment that is not well encoded is taken as it stands. */
@@ -52,7 +54,7 @@ function decodePart(part: string): string {
 
 function readHash(): { view: View; key: string | null } {
   const [view, ...rest] = window.location.hash.replace(/^#\/?/, '').split('/').map(decodePart)
-  const known: View = view === 'pulls' || view === 'actions' ? view : 'commits'
+  const known: View = VIEW_NAMES.includes(view as View) ? (view as View) : 'commits'
   const tail = rest.join('/')
   if (tail.startsWith('meta:')) return { view: known, key: tail }
   return { view: known, key: rest.length === 2 && rest[0] !== '' && rest[1] !== '' ? tail : null }

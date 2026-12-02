@@ -12,18 +12,19 @@ describe('what a webhook delivery is news of', () => {
   it('names the parts to poll now, from the payload’s shape', () => {
     expect(hookNews({ zen: 'Design for failure.', hook_id: 1, repository })).toEqual({ key: 'js2264/ght', parts: [], stale: [] })
     expect(hookNews({ ref: 'refs/heads/main', before: 'a', after: 'b', pusher: { name: 'js2264' }, repository })).toEqual({ key: 'js2264/ght', parts: ['branches'], stale: ['branches'] })
-    expect(hookNews({ ref: 'refs/tags/v1.0.0', pusher: { name: 'js2264' }, repository })?.parts).toEqual(['branches', 'info'])
+    expect(hookNews({ ref: 'refs/tags/v1.0.0', pusher: { name: 'js2264' }, repository })?.parts).toEqual(['branches', 'info', 'releases'])
+    expect(hookNews({ ref: 'refs/heads/main', pusher: { name: 'js2264' }, repository: { ...repository, default_branch: 'main' } })?.parts).toEqual(['branches', 'releases'])
     expect(hookNews({ action: 'opened', pull_request: { number: 3 }, repository })).toMatchObject({ parts: ['pulls'], stale: ['pulls'] })
     expect(hookNews({ action: 'submitted', review: {}, pull_request: { number: 3 }, repository })?.parts).toEqual(['pulls'])
     expect(hookNews({ action: 'created', issue: { number: 3, pull_request: { url: 'u' } }, comment: {}, repository })?.parts).toEqual(['pulls'])
-    // A comment on an issue: issues are not drawn yet.
-    expect(hookNews({ action: 'created', issue: { number: 4 }, comment: {}, repository })?.parts).toEqual([])
+    expect(hookNews({ action: 'created', issue: { number: 4 }, comment: {}, repository })?.parts).toEqual(['issues'])
+    expect(hookNews({ action: 'opened', issue: { number: 5 }, repository })?.parts).toEqual(['issues'])
     expect(hookNews({ action: 'completed', workflow_run: { id: 1, pull_requests: [] }, repository })).toMatchObject({ parts: ['runs'], stale: [] })
     expect(hookNews({ action: 'in_progress', workflow_job: { id: 1 }, repository })?.parts).toEqual(['runs', 'jobs'])
     expect(hookNews({ action: 'completed', check_suite: { id: 1 }, repository })).toMatchObject({ parts: ['branches', 'pulls'], stale: ['branches', 'pulls'] })
     expect(hookNews({ sha: 'abc', context: 'codecov/patch', state: 'success', repository })?.stale).toEqual(['branches', 'pulls'])
-    expect(hookNews({ action: 'published', release: { tag_name: 'v1' }, repository })?.parts).toEqual(['branches', 'info'])
-    expect(hookNews({ ref: 'v1', ref_type: 'tag', repository })?.parts).toEqual(['branches', 'info'])
+    expect(hookNews({ action: 'published', release: { tag_name: 'v1' }, repository })?.parts).toEqual(['branches', 'info', 'releases'])
+    expect(hookNews({ ref: 'v1', ref_type: 'tag', repository })?.parts).toEqual(['branches', 'info', 'releases'])
     expect(hookNews({ ref: 'js/feature', ref_type: 'branch', repository })?.parts).toEqual(['branches'])
   })
 
@@ -189,7 +190,7 @@ describe.skipIf(process.platform === 'win32')('gh webhook forward', () => {
     expect(events[1]).toEqual(['js2264/ght', { ref: 'refs/heads/main', pusher: { name: 'js2264' }, head_commit: { message: 'one\ntwo {' }, repository: { full_name: 'js2264/ght' } }])
     const [asked, started] = await lines(log)
     // The token went in the environment, never on the command line; the events are ght's list.
-    expect(asked).toMatchObject({ repo: 'js2264/ght', token: 'the-token', events: '--events=push,create,delete,pull_request,pull_request_review,pull_request_review_comment,issue_comment,workflow_run,workflow_job,check_suite,status,release' })
+    expect(asked).toMatchObject({ repo: 'js2264/ght', token: 'the-token', events: '--events=push,issues,create,delete,pull_request,pull_request_review,pull_request_review_comment,issue_comment,workflow_run,workflow_job,check_suite,status,release' })
     const pids = (started?.['pids'] as number[]) ?? []
     expect(pids.every(alive)).toBe(true)
     forwarder.watch([])

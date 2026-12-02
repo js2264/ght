@@ -1,7 +1,8 @@
 # ght
 
-**A tracker for the GitHub repositories you maintain.** One card per repository, three views of the
-same cards — **commits**, **pull requests**, **Actions** — kept current as things happen, and a
+**A tracker for the GitHub repositories you maintain.** One card per repository, five views of the
+same cards — **commits**, **pull requests**, **Actions**, **issues**, **releases** — kept current
+as things happen, and a
 link from every name on screen to where it is on GitHub.
 
 - **Live, and nearly free.** Every poll is a conditional request: an unchanged answer costs nothing
@@ -92,9 +93,9 @@ as long as ght runs. The status bar's *instant* says which are live.
 
 ## Keys
 
-`q` `w` `e` the three views · `\` the drawer · `1` `2` `3` `4` the columns · `n` the inbox · `f`
+`q` `w` `e` `r` `t` the five views · `\` the drawer · `1` `2` `3` `4` the columns · `n` the inbox · `f`
 the activity feed · `j` `k` the next and previous card · `Shift+J` `Shift+K` move it · `o` open it
-on GitHub · `/` filter · `r` refresh · `t` theme · `,` settings · `⌘K` everything · `?` the keys.
+on GitHub · `/` filter · `⌘R` refresh · `⌘T` theme · `,` settings · `⌘K` everything · `?` the keys.
 
 ## Developing
 

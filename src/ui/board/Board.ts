@@ -59,7 +59,7 @@ export class Board {
   private readonly drawn = new Map<string, RepoState>()
   private readonly branches = new Map<string, string>()
   private view: View = 'commits'
-  private filters: Record<View, Filters> = { commits: loadFilters('commits'), pulls: loadFilters('pulls'), actions: loadFilters('actions') }
+  private filters: Record<View, Filters> = { commits: loadFilters('commits'), pulls: loadFilters('pulls'), actions: loadFilters('actions'), issues: loadFilters('issues'), releases: loadFilters('releases') }
   private snapshot: Snapshot | null = null
   private selected: string | null = null
   private order: string[] = []

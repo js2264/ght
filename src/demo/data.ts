@@ -20,6 +20,7 @@
 import type { Branch, Commit, JobState, Label, Person, Pull, Queues, RepoState, Run, Workflow } from '../model'
 import { activityOf, repoKey } from '../model'
 import { demoInfo, demoPackages } from './facts'
+import { demoIssues, demoReleases } from './issues'
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -666,12 +667,22 @@ export function demoRepos(now: number, seed = 2264): RepoState[] {
       activity: '',
       info: null,
       packages: [],
+      issues: [],
+      closedIssues: [],
+      releases: [],
+      unreleased: null,
       problems: [],
-      loaded: { branches: true, pulls: true, runs: true },
+      loaded: { branches: true, pulls: true, runs: true, issues: true, releases: true },
     }
     state.activity = activityOf(state)
     state.info = demoInfo(state, now)
     state.packages = demoPackages(state, now)
+    const issues = demoIssues(state, now)
+    state.issues = issues.open
+    state.closedIssues = issues.closed
+    const released = demoReleases(state, now)
+    state.releases = released.releases
+    state.unreleased = released.unreleased
     return state
   })
 }

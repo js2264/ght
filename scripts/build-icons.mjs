@@ -112,6 +112,13 @@ const LUCIDE = [
   'shield-exclamation-point',
   'messages-square',
   'webhook',
+  // step 5: issues and releases, the actions
+  'circle-slash',
+  'copy',
+  'rotate-ccw',
+  'square',
+  'play',
+  'check-check',
 ]
 
 /** Brand marks, from Simple Icons, drawn filled: GitHub's, and the registries' for the package filters (bioconda's own is not there: conda's stands for it). */

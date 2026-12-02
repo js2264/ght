@@ -121,6 +121,8 @@ const FEED_MARKS: Record<Exclude<FeedItem['kind'], 'checks'>, { icon: IconName; 
   closed: { icon: 'git-pull-request-closed', word: 'closed' },
   release: { icon: 'tag', word: 'release' },
   package: { icon: 'package', word: 'published' },
+  'issue-opened': { icon: 'circle-dot', word: 'issue opened' },
+  'issue-closed': { icon: 'circle-check', word: 'issue closed' },
 }
 
 const commits = (count: number): string => (count === 1 ? 'a commit' : `${count} commits`)
@@ -140,6 +142,10 @@ export function feedShort(item: FeedItem): string {
       return `${item.title} released`
     case 'package':
       return `${item.title} on ${item.registry === null ? 'a registry' : REGISTRY_NAMES[item.registry]}`
+    case 'issue-opened':
+      return `issue #${item.number ?? '?'} opened`
+    case 'issue-closed':
+      return `issue #${item.number ?? '?'} closed`
   }
 }
 
@@ -169,6 +175,10 @@ function sentence(item: FeedItem): Child[] {
       return ['released']
     case 'package':
       return [`on ${item.registry === null ? 'a registry' : REGISTRY_NAMES[item.registry]}`]
+    case 'issue-opened':
+      return [who(item), ` opened issue #${item.number ?? '?'}`]
+    case 'issue-closed':
+      return [`issue #${item.number ?? '?'} closed`, item.detail === 'not_planned' ? ', not planned' : item.detail === 'duplicate' ? ', a duplicate' : '']
   }
 }
 

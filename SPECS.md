@@ -1,8 +1,8 @@
 # ght — specification
 
 ght (*GitHub tracker*) is a board of the GitHub repositories one person maintains: one card per
-repository, three views of the same cards — **commits**, **pull requests**, **Actions** — kept
-current as things happen, and a link from every name on screen to where it is on GitHub. It is a
+repository, five views of the same cards — **commits**, **pull requests**, **Actions**,
+**issues**, **releases** — kept current as things happen, and a link from every name on screen to where it is on GitHub. It is a
 desktop app for macOS first, the same page served to a browser by `ght serve`, and a demo on GitHub
 Pages.
 
@@ -102,6 +102,8 @@ What each part polls:
 | runs | `/repos/{o}/{r}/actions/runs` | — the list is the data |
 | jobs | `/repos/{o}/{r}/actions/runs/{id}/jobs`, for a running run | — |
 | workflows | `/repos/{o}/{r}/actions/workflows` | — |
+| issues | `/repos/{o}/{r}/issues?state=open` and `?state=closed` (the ten updated last), pull requests left out | — the lists are the data |
+| releases | `/repos/{o}/{r}/releases` (the six latest) | GraphQL, once the latest release or the default branch's head moved: the commits the default branch holds since that release (the tag's ref compared with it) |
 | info | — | GraphQL, once the repository was pushed to since it was last read (discovery's list carries `pushed_at`), or a webhook said a release or a tag moved (§3.7): its topics, licence, languages, counts, latest release, and the files that name its packages (§3.5) |
 
 A run that starts or finishes marks its repository's commits and pull requests stale, because their
@@ -370,6 +372,25 @@ leaves that view, except in commits with nothing narrowed, where an empty one wa
 **Selected**, a metarepo fills the columns: its summary in Repository, its members' default
 branches merged into one timeline in Tree.
 
+### 5.6 Issues (`r`)
+
+The open issues, most recently updated first — each with its number, title, author, labels,
+assignees, comments and age, the rest as a count linking to GitHub (the facts count them all, §3.2)
+— then, **greyed**, the recently closed ones, each with its mark and its word (*completed*, *not
+planned*, *duplicate*). Pull requests, which GitHub also lists as issues, are left out. The top
+bar's own: *only with issues* (on: a repository with nothing to show leaves the view), *only open*,
+*mine* (opened by you or assigned to you). A repository with issues turned off has none.
+
+### 5.7 Releases (`t`)
+
+The latest release — its tag, its name, a pre-release said so, its age — and what the default
+branch holds since it, *n commits on main since v1.4.0*, linked to the comparison; a draft waiting,
+to those who can push; what each registry serves (§3.5), Bioconductor's builds as rings, and a
+registry behind GitHub's latest release said so, in the warning's colour and its words; then the
+releases before. The top bar's own: *only released* (on: a repository that never released, on
+GitHub or on a registry, leaves the view) and *unreleased commits* (only the repositories whose
+default branch moved since their latest release: what is waiting to be released).
+
 ## 6. The window
 
 A header, a body, a status bar. The body is chromosomix's: the board in the middle, two columns on
@@ -481,7 +502,7 @@ text, an animation running. The toolbar is built once; only what changed in it i
 
 | key | does |
 | --- | --- |
-| `q` `w` `e` | commits, pull requests, Actions — the first keys under the left hand, matched by their place, so they are the same three keys on any layout |
+| `q` `w` `e` | commits, pull requests, Actions — the first keys of the row under the left hand, matched by their place, so they are the same keys on any layout |
 | `\` | the repository drawer |
 | `n` | the inbox (§6.3) |
 | `f` | the activity feed |
@@ -491,8 +512,9 @@ text, an animation running. The toolbar is built once; only what changed in it i
 | `Esc` | close the status bar's panel; then the drawer; with both closed, let go of the selection |
 | `o` | the selected repository on GitHub |
 | `/` | the filter box |
-| `r` | ask GitHub about everything now |
-| `t` | the theme |
+| `r` `t` | issues, releases — the same row, by place |
+| `⌘R` / `Ctrl+R` | ask GitHub about everything now (the desktop app's window reload is `⇧⌘R`) |
+| `⌘T` / `Ctrl+T` | the theme — in the desktop app; a browser keeps the chord for a new tab, and the header's button stays |
 | `,` | the settings: owners, repositories, the board's rule |
 | `⌘K` / `Ctrl+K` | the command palette: every command and every repository |
 | `?` | the keys |

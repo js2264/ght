@@ -42,6 +42,8 @@ const VIEW_TITLE: Record<View, { title: string; icon: IconName }> = {
   commits: { title: 'Commits', icon: 'git-commit-horizontal' },
   pulls: { title: 'Pull requests', icon: 'git-pull-request' },
   actions: { title: 'Actions', icon: 'circle-play' },
+  issues: { title: 'Issues', icon: 'circle-dot' },
+  releases: { title: 'Releases', icon: 'tag' },
 }
 
 /** How long the refresh mark turns at least, so a press that is answered at once is still seen. */
@@ -240,7 +242,18 @@ export class Toolbar {
               this.toggle('drafts', 'drafts', 'Draft pull requests. Off leaves them out', filters.drafts, (f) => ({ ...f, drafts: !f.drafts }), 'git-pull-request-draft'),
               this.toggle('fold-bots', 'fold bots', 'Dependabot’s and the other bots’ pull requests folded into one line', filters.foldBots, (f) => ({ ...f, foldBots: !f.foldBots }), 'bot'),
             ]
-          : [
+          : view === 'issues'
+            ? [
+                this.toggle('with-issues', 'only with issues', 'Only the repositories with an issue to show', filters.onlyWithIssues, (f) => ({ ...f, onlyWithIssues: !f.onlyWithIssues }), 'funnel'),
+                this.toggle('open', 'only open', 'Only the open issues. Off adds the recently closed ones, greyed', filters.openOnly, (f) => ({ ...f, openOnly: !f.openOnly }), 'circle-dot'),
+                this.toggle('mine', 'mine', 'Only the issues you opened or are assigned', filters.mine, (f) => ({ ...f, mine: !f.mine }), 'user-check'),
+              ]
+            : view === 'releases'
+              ? [
+                  this.toggle('released', 'only released', 'Only the repositories with a release, on GitHub or on a registry', filters.onlyReleased, (f) => ({ ...f, onlyReleased: !f.onlyReleased }), 'funnel'),
+                  this.toggle('unreleased', 'unreleased commits', 'Only the repositories whose default branch moved since their latest release', filters.unreleased, (f) => ({ ...f, unreleased: !f.unreleased }), 'git-commit-horizontal'),
+                ]
+              : [
               this.toggle('runs', 'only with runs', 'Only the repositories with a workflow', filters.onlyWithRuns, (f) => ({ ...f, onlyWithRuns: !f.onlyWithRuns }), 'funnel'),
               this.toggle('failing', 'failing', 'Only the repositories whose default branch is failing', filters.failing, (f) => ({ ...f, failing: !f.failing }), 'circle-exclamation-point'),
               this.toggle('default', 'default branch', 'Only the default branch’s runs. Off adds the latest runs on every other branch', filters.defaultOnly, (f) => ({ ...f, defaultOnly: !f.defaultOnly }), 'git-branch'),

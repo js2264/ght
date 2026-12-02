@@ -168,7 +168,7 @@ export function demoInfo(state: RepoState, now: number): RepoInfo {
     commits: 120 + (hash % 1400),
     createdAt: iso(now - (400 + (hash % 2200)) * DAY),
     size: 800 + (hash % 60_000),
-    release: release === undefined ? null : { tag: release[0], name: release[0], publishedAt: iso(now - release[1] * DAY), url: `${state.repo.url}/releases/tag/${release[0]}`, prerelease: false },
+    release: release === undefined ? null : { tag: release[0], name: release[0], publishedAt: iso(now - release[1] * DAY), url: `${state.repo.url}/releases/tag/${release[0]}`, prerelease: false, draft: false },
     releases: seed?.releases ?? 0,
     tags: seed?.releases ?? 0,
     packages: (seed?.packages ?? []).map((item) => ({ registry: item.registry, name: item.name })),

@@ -161,13 +161,45 @@ export interface Licence {
   name: string
 }
 
-/** A release on GitHub, the latest one not a draft. */
+/** A release on GitHub. */
 export interface Release {
   tag: string
   name: string
+  /** When it was published; a draft's creation, until it is. */
   publishedAt: string
   url: string
   prerelease: boolean
+  /** Not published yet: visible to those who can push. */
+  draft: boolean
+}
+
+/** An issue (SPECS §5.6): open, or one of the recently closed a card shows greyed. */
+export interface Issue {
+  /** `owner/name` of the repository it is in. */
+  repo: string
+  number: number
+  title: string
+  url: string
+  author: Person
+  state: 'open' | 'closed'
+  /** Why it was closed, in GitHub's words; `null` while open. */
+  reason: 'completed' | 'not_planned' | 'duplicate' | null
+  createdAt: string
+  updatedAt: string
+  closedAt: string | null
+  comments: number
+  labels: Label[]
+  assignees: Person[]
+}
+
+/** What the default branch holds that the latest release does not (SPECS §5.7). */
+export interface Unreleased {
+  /** The latest release's tag, compared with the default branch. */
+  tag: string
+  /** Commits on the default branch since it. */
+  commits: number
+  /** The comparison, on GitHub. */
+  url: string
 }
 
 /**
@@ -335,10 +367,18 @@ export interface RepoState {
   info: RepoInfo | null
   /** What the registries say of the packages {@link RepoInfo.packages} names. */
   packages: PackageInfo[]
+  /** Open issues, most recently updated first (SPECS §5.6). */
+  issues: Issue[]
+  /** The few most recently closed, newest first: drawn greyed unless *only open*. */
+  closedIssues: Issue[]
+  /** The latest releases, newest first, drafts among them for those who can push (SPECS §5.7). */
+  releases: Release[]
+  /** What the default branch holds since the latest release; `null` with none, or not read yet. */
+  unreleased: Unreleased | null
   /** What could not be read, in a sentence each, for the card to say. */
   problems: string[]
   /** Whether each part has been read at least once; a card says *reading…* until it has. */
-  loaded: { branches: boolean; pulls: boolean; runs: boolean }
+  loaded: { branches: boolean; pulls: boolean; runs: boolean; issues: boolean; releases: boolean }
 }
 
 /** One of the two queues a maintainer works from (SPECS §5.2). */
@@ -593,7 +633,11 @@ export function emptyState(repo: Repo): RepoState {
     activity: repo.pushedAt,
     info: null,
     packages: [],
+    issues: [],
+    closedIssues: [],
+    releases: [],
+    unreleased: null,
     problems: [],
-    loaded: { branches: false, pulls: false, runs: false },
+    loaded: { branches: false, pulls: false, runs: false, issues: false, releases: false },
   }
 }

@@ -68,6 +68,14 @@ protects is the configuration file and the address bar's `#view/owner/name`.
   webhook extension (`gh webhook forward`) brings their events as they happen, and each one makes
   the poll of what it moved come at once. Off until `webhooks:` in `config.yml`, or **Settings** →
   *instant updates*, says how many repositories; the status bar's *instant* says which are live.
+- **Issues** (`r`, SPECS §5.6): each repository's open issues with their labels, assignees and
+  comments, and the recently closed greyed with their word — completed, not planned, duplicate;
+  *only with issues*, *only open*, *mine*.
+- **Releases** (`t`, SPECS §5.7): the latest release, the commits the default branch holds since it
+  (one small GraphQL comparison, only when either moved), a draft waiting, what each registry serves
+  and whether it is behind, and the releases before; *only released*, *unreleased commits*.
+- **Refresh on `⌘R`, the theme on `⌘T`**: `r` and `t` are the issues and the releases now; the
+  desktop app's window reload moves to `⇧⌘R`.
 - **Package filters** (SPECS §5.4): PyPI, Bioconductor and bioconda beside the owners, each with its
   mark, several at once — a repository stays when it has a package on any of those lit.
 - **The selection drawn by the rest stepping back** (SPECS §10): every other card at half its

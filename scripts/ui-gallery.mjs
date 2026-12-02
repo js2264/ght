@@ -59,6 +59,8 @@ const STEPS = [
     },
   },
   { name: 'actions', hash: 'actions' },
+  { name: 'issues', hash: 'issues' },
+  { name: 'releases', hash: 'releases' },
   {
     name: 'selected-columns',
     hash: 'commits/js2264/chromosomix',
@@ -152,7 +154,7 @@ const STEPS = [
     name: 'refreshing',
     hash: 'actions',
     async act(page) {
-      await page.keyboard.press('r')
+      await page.locator('.view-refresh').click()
     },
   },
   {

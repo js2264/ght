@@ -10,13 +10,14 @@
  * The app is a map of where to go, and GitHub is where things are done.
  */
 
-import type { Branch, Commit, Metarepo, Person, Pull, RepoState, Run } from '../../model'
+import type { Branch, Commit, Issue, Metarepo, PackageInfo, Person, Pull, Release, RepoState, Run } from '../../model'
 import { STATE_WORDS, isMoving, worst } from '../../engine/states'
 import { el, link } from '../dom'
 import { icon } from '../icons'
 import { avatar, labelChip, num, ring } from '../marks'
 import { elapsed, timeAgo } from '../time'
-import { health, pullsShown, type Filters, type View } from './filters'
+import { health, issuesShown, pullsShown, type Filters, type View } from './filters'
+import { BUILD_STATE, REGISTRY_NAMES, behind } from '../repository'
 
 /** Each segment of a branch name escaped, the slashes kept: `js/deck-cells`, never `js%2Fdeck-cells`. */
 export function pathOf(branch: string): string {
@@ -99,7 +100,16 @@ function head(state: RepoState, context: CardContext): HTMLElement {
 }
 
 function body(state: RepoState, view: View, filters: Filters, context: CardContext): HTMLElement {
-  const content = view === 'commits' ? commits(state, filters, context) : view === 'pulls' ? pulls(state, filters, context) : actions(state, filters)
+  const content =
+    view === 'commits'
+      ? commits(state, filters, context)
+      : view === 'pulls'
+        ? pulls(state, filters, context)
+        : view === 'issues'
+          ? issues(state, filters, context)
+          : view === 'releases'
+            ? releases(state, filters)
+            : actions(state, filters)
   return el(
     'div',
     { class: 'card-body' },
@@ -289,6 +299,122 @@ function closedRow(pull: Pull, withRepo: boolean): HTMLElement {
       el('span', { class: 'cx-chip pill-closed', text: merged ? 'merged' : 'closed' }),
       pull.closedAt === null ? null : timeAgo(pull.closedAt, 'row-time'),
     ),
+  )
+}
+
+// ---- Issues (SPECS §5.6) -------------------------------------------------------
+
+/** What a closed issue's reason says, in words: never the grey alone. */
+const CLOSED_WORDS: Record<NonNullable<Issue['reason']>, string> = { completed: 'completed', not_planned: 'not planned', duplicate: 'duplicate' }
+
+/**
+ * The open issues, most recently updated first, and under them the recently
+ * closed, greyed, each with its mark and its word; the rest on GitHub.
+ */
+function issues(state: RepoState, filters: Filters, context: CardContext): HTMLElement[] {
+  if (!state.loaded.issues) return [reading('the issues')]
+  const { open, closed } = issuesShown(state, filters, context.me, context.at)
+  if (open.length === 0 && closed.length === 0) return [empty('No open issue.', `${state.repo.url}/issues`, 'Issues on GitHub')]
+  const limit = filters.compact ? 3 : 6
+  const out: HTMLElement[] = []
+  if (open.length > 0) out.push(el('ol', { class: 'pull-list issue-list' }, ...open.slice(0, limit).map((issue) => issueRow(issue))))
+  // The facts count every open issue; the list holds the fifty updated last.
+  const total = filters.mine ? open.length : Math.max(open.length, state.info?.issues ?? 0)
+  if (total > Math.min(limit, open.length) && open.length > 0) out.push(el('p', { class: 'card-more' }, link(`${state.repo.url}/issues`, { text: `${num(total - Math.min(limit, open.length))} more on GitHub` })))
+  if (open.length === 0) out.push(el('p', { class: 'card-empty', text: 'Nothing open.' }))
+  if (closed.length > 0) {
+    out.push(el('div', { class: 'card-subhead', text: 'recently closed' }), el('ol', { class: 'pull-list is-closed' }, ...closed.slice(0, filters.compact ? 2 : 3).map((issue) => issueRow(issue))))
+  }
+  return out
+}
+
+export function issueRow(issue: Issue, withRepo = false): HTMLElement {
+  const closed = issue.state === 'closed'
+  const reason = issue.reason ?? 'completed'
+  const number = withRepo ? `${issue.repo}#${issue.number}` : `#${issue.number}`
+  return el(
+    'li',
+    { class: `pull-row issue-row${closed ? ` is-closed is-${reason}` : ''}` },
+    el(
+      'div',
+      { class: 'pull-line' },
+      el('span', { class: `issue-mark${closed ? '' : ' is-open'}`, title: closed ? `Closed: ${CLOSED_WORDS[reason]}` : 'Open' }, icon(closed ? (reason === 'completed' ? 'circle-check' : 'circle-slash') : 'circle-dot', { size: 13 })),
+      link(issue.url, { class: 'pull-number', text: number, title: `${issue.repo}#${issue.number}` }),
+      link(issue.url, { class: 'pull-title', text: issue.title, title: issue.title }),
+    ),
+    el(
+      'div',
+      { class: 'pull-facts' },
+      who(issue.author),
+      closed ? el('span', { class: 'cx-chip pill-closed', text: CLOSED_WORDS[reason] }) : null,
+      ...issue.assignees.slice(0, 2).map((person) => el('span', { class: 'fact assignee', title: `Assigned to ${person.name}` }, icon('user-check', { size: 11 }), person.name)),
+      issue.comments > 0 ? el('span', { class: 'fact', title: `${issue.comments} comment${issue.comments === 1 ? '' : 's'}` }, icon('message-square', { size: 11 }), String(issue.comments)) : null,
+      ...issue.labels.slice(0, 2).map((label) => labelChip(label)),
+      timeAgo(closed && issue.closedAt !== null ? issue.closedAt : issue.updatedAt, 'row-time'),
+    ),
+  )
+}
+
+// ---- Releases (SPECS §5.7) ------------------------------------------------------
+
+/**
+ * The latest release, what the default branch holds since it, the draft
+ * waiting, what each registry serves — and says when one is behind — then the
+ * releases before it.
+ */
+function releases(state: RepoState, filters: Filters): HTMLElement[] {
+  if (!state.loaded.releases) return [reading('the releases')]
+  const repo = state.repo
+  const published = state.releases.filter((release) => !release.draft)
+  const latest = published.find((release) => !release.prerelease) ?? published[0] ?? null
+  if (latest === null && state.packages.length === 0) return [empty('No release yet.', `${repo.url}/releases/new`, 'Draft one on GitHub')]
+  const out: HTMLElement[] = []
+  if (latest !== null) {
+    out.push(
+      el(
+        'div',
+        { class: 'release-latest' },
+        icon('tag', { size: 14, class: 'release-mark' }),
+        link(latest.url, { class: 'release-tag', text: latest.tag, title: `${latest.tag} on GitHub` }),
+        latest.name !== latest.tag ? el('span', { class: 'release-name', text: latest.name, title: latest.name }) : null,
+        latest.prerelease ? el('span', { class: 'cx-chip', text: 'pre-release' }) : null,
+        timeAgo(latest.publishedAt, 'row-time'),
+      ),
+    )
+    const since = state.unreleased
+    if (since !== null && since.tag === latest.tag) {
+      out.push(
+        since.commits === 0
+          ? el('p', { class: 'release-since' }, icon('check', { size: 12 }), `${repo.defaultBranch} is where ${latest.tag} is.`)
+          : el('p', { class: 'release-since has-commits' }, icon('git-commit-horizontal', { size: 12 }), link(since.url, { text: `${num(since.commits)} commit${since.commits === 1 ? '' : 's'} on ${repo.defaultBranch}`, title: `What ${repo.defaultBranch} holds since ${latest.tag}, on GitHub` }), ` since ${latest.tag}`),
+      )
+    }
+  } else out.push(el('p', { class: 'card-empty', text: 'No release on GitHub.' }))
+  const draft = state.releases.find((release) => release.draft)
+  if (draft !== undefined) out.push(el('p', { class: 'release-draft' }, icon('pencil', { size: 12 }), 'a draft waits: ', link(draft.url, { text: draft.name, title: `The draft ${draft.name}, on GitHub` })))
+  if (state.packages.length > 0) out.push(el('ul', { class: 'release-packages' }, ...state.packages.map((pkg) => packageLine(pkg, latest))))
+  const earlier = published.filter((release) => release !== latest).slice(0, filters.compact ? 2 : 4)
+  if (earlier.length > 0) {
+    out.push(
+      el('div', { class: 'card-subhead', text: 'before' }),
+      el('ol', { class: 'release-list' }, ...earlier.map((release) => el('li', { class: 'release-row' }, link(release.url, { class: 'release-tag', text: release.tag }), release.prerelease ? el('span', { class: 'cx-chip', text: 'pre-release' }) : null, timeAgo(release.publishedAt, 'row-time')))),
+    )
+  }
+  return out
+}
+
+/** What one registry serves: its version, Bioconductor's builds as rings, and whether it is behind GitHub's latest release. */
+function packageLine(pkg: PackageInfo, latest: Release | null): HTMLElement {
+  const late = behind(latest, pkg)
+  return el(
+    'li',
+    { class: `release-package${late === null ? '' : ' is-behind'}` },
+    el('span', { class: 'release-registry', text: REGISTRY_NAMES[pkg.registry] }),
+    link(pkg.url, { class: 'release-version', text: pkg.version ?? '—', title: `${pkg.name} on ${REGISTRY_NAMES[pkg.registry]}` }),
+    pkg.build === null ? null : ring(BUILD_STATE[pkg.build.release], `release build: ${pkg.build.release}`),
+    pkg.devel === null ? null : el('span', { class: 'release-devel', title: 'Bioconductor devel' }, 'devel ', pkg.devel),
+    pkg.build === null ? null : ring(BUILD_STATE[pkg.build.devel], `devel build: ${pkg.build.devel}`),
+    late === null ? null : el('span', { class: 'release-behind' }, icon('hourglass', { size: 11 }), `behind ${late}`),
   )
 }
 
